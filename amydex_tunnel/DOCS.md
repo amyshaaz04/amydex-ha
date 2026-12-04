@@ -1,4 +1,4 @@
-# Set up AmyDex Tunnel
+# Set up AmyDex
 
 ## AmyDex
 
@@ -8,7 +8,7 @@
 
 ## Home Assistant OS
 
-1. Install **AmyDex Tunnel** from the AmyDex app repository.
+1. Install **AmyDex** from the AmyDex app repository.
 2. Open **Configuration**, paste the site setup code and save.
 3. Start the add-on, or restart it if prompted. Leave **Start on boot** enabled for continuing remote access.
 4. Open **Logs** to find the new address. For example, Oak House becomes `https://oak-house-homzialiteclassic.example.com` when the product uses `example.com`. Test that address from mobile data and sign in with your usual Home Assistant account.
@@ -23,7 +23,7 @@ Clear the setup code and restart the add-on, or stop the add-on to disconnect it
 
 ## Classic AI and migration storage
 
-Update AmyDex Tunnel to 1.3.3 or later. Keep the existing Classic site setup code and enable **Install Homzia Lite Classic AI** under Configuration. Start or restart AmyDex Tunnel after saving. The add-on installs the bundled component once, checks Home Assistant configuration, and restarts Home Assistant. Check the AmyDex Tunnel log for the installation result.
+Update AmyDex to 1.3.3 or later. Keep the existing Classic site setup code and enable **Install Homzia Lite Classic AI** under Configuration. Start or restart AmyDex after saving. The add-on installs the bundled component once, checks Home Assistant configuration, and restarts Home Assistant. Check the AmyDex log for the installation result.
 
 In AmyDex, enable AI Access for the product and site and assign a provider key. The site's AI Access switch controls the AI icon and chat access after setup. The provider key stays on the server and controller. Classic's **Migrate Data** flow can also store and verify a copy of the old setup on this controller.
 
