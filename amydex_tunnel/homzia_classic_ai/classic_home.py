@@ -82,8 +82,10 @@ class ClassicHomeView(HomeAssistantView):
             await self._save(data, home)
         return home
 
-    async def _save(self, data, home):
+    async def _save(self, data, home, *, previous=None):
         updated = {**data, _LAYOUT: home}
+        if previous is not None:
+            updated["classic_home_previous"] = previous
         await self.store.store.async_save(updated)
         self.store.data = updated
 
@@ -109,18 +111,25 @@ class ClassicHomeView(HomeAssistantView):
             current = await self._current(data)
             # _current can persist an upgrade. Keep that document on later saves.
             data = await self.store.load()
-            if action == "publish" and current is None:
+            if action == "reimport":
+                if current is None or current["copyId"] != body.get("previousCopyId"):
+                    raise web.HTTPConflict(text="The shared home changed")
+                if not user.is_admin and user.id != current["owner"]:
+                    raise web.HTTPForbidden(text="Only the installer or migration owner can reimport this setup")
+            if action == "reimport" or (action == "publish" and current is None):
                 try:
                     documents = data["users"].get(user.id, {}).get("documents", {})
                     archive = read_archive(documents, user.id, copy_id)
                 except (ValueError, KeyError, TypeError, AttributeError, binascii.Error):
                     raise web.HTTPBadRequest(text="The signed-in account has no such verified copy") from None
-                current = {
+                candidate = {
                     "copyId": copy_id, "copy": archive, "owner": user.id,
                     "confirmed": False, "navigation": None, "presets": {},
                 }
-                await self._save(data, current)
-                return self.json(_public(current))
+                if current is not None and not current["confirmed"] and current["copyId"] == copy_id:
+                    return self.json(_public(current))
+                await self._save(data, candidate, previous=current)
+                return self.json(_public(candidate))
             if current is None or current["copyId"] != copy_id:
                 raise web.HTTPConflict(text="The shared home changed")
             if action == "publish":
