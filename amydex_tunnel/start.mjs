@@ -8,6 +8,7 @@ import { configureConnector, readOptional, saveConnector, startConnector, valida
 import { requestHomeTunnel, savePrivate, updateConfiguration, writeHomeConfiguration } from './home-assistant.mjs';
 import { amydexDiscovery } from './discovery.mjs';
 import { configureProxy, confirmProxy, inspectHome, readHomeName } from './supervisor-http.mjs';
+import { startClassicAiBroker } from './classic-ai.mjs';
 
 const fallbackServer = 'https://amydex.amyshaaz.com';
 export { configureConnector, startConnector };
@@ -75,6 +76,18 @@ async function start() {
       homeConfig: {file:'/homeassistant/configuration.yaml',metadataFile:'/homeassistant/amydex-remote-access.json',
         restartMarker:'/data/amydex-restart-pending',token:process.env.SUPERVISOR_TOKEN},
     });
+    try {
+      const broker = await startClassicAiBroker({
+        socket: '/homeassistant/.storage/amydex-classic-ai/broker.sock',
+        origin: await amydexDiscovery.resolve(fallbackServer),
+        code,
+        controllerKey: await readFile(stateFile + '.controller-key', 'utf8'),
+      });
+      broker.unref();
+    } catch {
+      // Remote access stays available independently of Classic AI.
+      console.warn('Could not start the local Classic AI broker.');
+    }
   } else if (!code && await readOptional(stateFile)) {
     console.log('AmyDex remote access is off. Enter the site setup code to reconnect.');
     return;

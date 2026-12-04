@@ -8,5 +8,5 @@ WORKDIR /app
 COPY --from=frp /usr/local/bin/frpc /usr/local/bin/frpc
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --ignore-scripts
-COPY start.mjs connector-installer.mjs home-assistant.mjs supervisor-http.mjs discovery.mjs ./
+COPY start.mjs connector-installer.mjs home-assistant.mjs supervisor-http.mjs discovery.mjs classic-ai.mjs ./
 ENTRYPOINT ["node", "/app/start.mjs"]
