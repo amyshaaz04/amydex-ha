@@ -2,3 +2,6 @@ configuration:
   site_setup_code:
     name: Site setup code
     description: Copy the site’s Home Assistant setup code from AmyDex Remote Access. Keep this code private.
+  install_classic_ai:
+    name: Install Homzia Lite Classic AI
+    description: Install Classic AI and migration storage on this controller. The first install checks the configuration and restarts Home Assistant. Site AI Access in AmyDex controls availability after installation.

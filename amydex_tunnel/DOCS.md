@@ -21,6 +21,12 @@ If you already have a remote connection, keep it running while you test the new 
 
 Clear the setup code and restart the add-on, or stop the add-on to disconnect it. To remove the tunnel and DNS record, use **Revoke remote access** on that installation in AmyDex. Keep the setup code private.
 
+## Classic AI and migration storage
+
+Update AmyDex Tunnel to 1.3.3 or later. Keep the existing Classic site setup code and enable **Install Homzia Lite Classic AI** under Configuration. Start or restart AmyDex Tunnel after saving. The add-on installs the bundled component once, checks Home Assistant configuration, and restarts Home Assistant. Check the AmyDex Tunnel log for the installation result.
+
+In AmyDex, enable AI Access for the product and site and assign a provider key. The site's AI Access switch controls the AI icon and chat access after setup. The provider key stays on the server and controller. Classic's **Migrate Data** flow can also store and verify a copy of the old setup on this controller.
+
 ## Existing AmyDex tunnels
 
 An imported `connector.json` or older AmyDex pairing code continues to work with the existing connector setup. The **Site setup code** field is for creating a new Homzia Lite Classic route.

@@ -1,5 +1,5 @@
 name: AmyDex Tunnel
-version: "1.3.2"
+version: "1.3.3"
 slug: amydex_tunnel
 description: Connect Home Assistant to your AmyDex HTTPS tunnel.
 url: https://github.com/amyshaaz04/amydex-ha/tree/main/amydex_tunnel
@@ -27,5 +27,7 @@ backup_exclude:
   - options.json
 options:
   site_setup_code: ""
+  install_classic_ai: false
 schema:
   site_setup_code: password?
+  install_classic_ai: bool?

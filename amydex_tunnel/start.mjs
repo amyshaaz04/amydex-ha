@@ -5,10 +5,11 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { configureConnector, readOptional, saveConnector, startConnector, validateConnector } from './connector-installer.mjs';
-import { requestHomeTunnel, savePrivate, updateConfiguration, writeHomeConfiguration } from './home-assistant.mjs';
+import { requestHomeTunnel, savePrivate, supervisor, updateConfiguration, writeHomeConfiguration } from './home-assistant.mjs';
 import { amydexDiscovery } from './discovery.mjs';
 import { configureProxy, confirmProxy, inspectHome, readHomeName } from './supervisor-http.mjs';
-import { startClassicAiBroker } from './classic-ai.mjs';
+import { requestClassicAi, startClassicAiBroker } from './classic-ai.mjs';
+import { installClassicIntegration } from './install-classic.mjs';
 
 const fallbackServer = 'https://amydex.amyshaaz.com';
 export { configureConnector, startConnector };
@@ -77,13 +78,32 @@ async function start() {
         restartMarker:'/data/amydex-restart-pending',token:process.env.SUPERVISOR_TOKEN},
     });
     try {
-      const broker = await startClassicAiBroker({
-        socket: '/homeassistant/.storage/amydex-classic-ai/broker.sock',
+      const enrollment = {
         origin: await amydexDiscovery.resolve(fallbackServer),
         code,
         controllerKey: await readFile(stateFile + '.controller-key', 'utf8'),
+      };
+      const broker = await startClassicAiBroker({
+        socket: '/homeassistant/.storage/amydex-classic-ai/broker.sock',
+        ...enrollment,
       });
       broker.unref();
+      if (options.install_classic_ai === true) {
+        void requestClassicAi(enrollment).then(async response => {
+          await response.body?.cancel();
+          if (!response.ok) {
+            throw new Error('This setup requires an active Homzia Lite Classic site enrollment.');
+          }
+          return installClassicIntegration({
+            configDir: '/homeassistant',
+            source: '/app/homzia_classic_ai',
+            check: () => supervisor('check', process.env.SUPERVISOR_TOKEN),
+            restart: () => supervisor('restart', process.env.SUPERVISOR_TOKEN),
+          });
+        }).then(installed => {
+          if (installed) console.log('Homzia Lite Classic integration installed.');
+        }).catch(error => console.warn('Classic AI setup: ' + error.message));
+      }
     } catch {
       // Remote access stays available independently of Classic AI.
       console.warn('Could not start the local Classic AI broker.');

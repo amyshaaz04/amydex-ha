@@ -57,7 +57,7 @@ export function updateConfiguration(source, url, yamlProxy=true) {
   return document.toString({ lineWidth: 0 });
 }
 
-async function supervisor(action, token) {
+export async function supervisor(action, token) {
   if (!token) throw new Error('The add-on could not access Home Assistant Supervisor.');
   const answer = await fetch(new URL('/core/' + action, 'http://supervisor'), {
     method: 'POST', headers: { Authorization: 'Bearer ' + token },

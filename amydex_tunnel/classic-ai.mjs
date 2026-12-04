@@ -2,6 +2,16 @@ import { createServer } from 'node:http';
 import { chmod, lstat, mkdir, unlink } from 'node:fs/promises';
 import { dirname } from 'node:path';
 
+export function requestClassicAi({ origin, code, controllerKey, fetcher = fetch }) {
+  return fetcher(new URL('/api/v1/classic-tunnel-ai', origin), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${code}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ controllerKey }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(2000),
+  });
+}
+
 // This socket lives in the controller's private configuration directory.
 // Only the local controller receives provider credentials.
 export async function startClassicAiBroker({ socket, origin, code, controllerKey, fetcher = fetch }) {
@@ -18,16 +28,9 @@ export async function startClassicAiBroker({ socket, origin, code, controllerKey
   if (previous && !previous.isSocket()) throw new Error('The Classic AI socket path is already in use.');
   if (previous) await unlink(socket);
 
-  const endpoint = new URL('/api/v1/classic-tunnel-ai', origin);
   let pending;
   const load = () => pending ??= (async () => {
-    const result = await fetcher(endpoint, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${code}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ controllerKey }),
-      redirect: 'error',
-      signal: AbortSignal.timeout(2000),
-    });
+    const result = await requestClassicAi({ origin, code, controllerKey, fetcher });
     if (!result.ok) return [];
     const { credentials } = await result.json();
     return Array.isArray(credentials) ? credentials : [];
