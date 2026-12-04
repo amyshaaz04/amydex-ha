@@ -11,6 +11,7 @@ from homeassistant.helpers import instance_id
 from homeassistant.helpers.storage import Store
 
 from .app_store import AppBlobView, AppStore, AppStoreView, ClassicTransferView, ControllerDiscoveryView
+from .classic_home import ClassicHomePhotoView, ClassicHomeView
 from .device_sessions import DeviceSessionsView
 from .homzee import AIView, Homzee, ProviderError, PROVIDERS
 
@@ -154,6 +155,7 @@ async def async_setup(hass, config):
     for view in (
         ClassicAppInfo(hass), ControllerDiscoveryView(hass), ClassicImportStoreView(store),
         ClassicTransferView(store), AppBlobView(hass), DeviceSessionsView(store),
+        ClassicHomeView(store), ClassicHomePhotoView(store),
     ):
         hass.http.register_view(view)
     return True

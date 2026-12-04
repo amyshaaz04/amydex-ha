@@ -1,0 +1,226 @@
+"""Shared Classic home data for the authenticated accounts on one controller."""
+
+import base64
+import binascii
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+
+from aiohttp import web
+from homeassistant.components.http import HomeAssistantView
+from homeassistant.components.http.auth import KEY_HASS_USER
+
+from .app_store import transform
+
+_SELECTION = hashlib.sha256(b"homzia:classic:active-migration:v1").hexdigest()
+_DIGEST = re.compile(r"[a-f0-9]{64}")
+_PRESETS = {"customScenes", "customButtons"}
+_LAYOUT = "classic_home"
+
+
+def read_archive(documents, owner, copy_id):
+    if not isinstance(copy_id, str) or not _DIGEST.fullmatch(copy_id):
+        raise ValueError("Invalid copy ID")
+    root = f"users/{owner}/classicImports/{copy_id}"
+    manifest = documents[root]
+    count = manifest.get("parts")
+    if (manifest.get("version") != 1 or manifest.get("state") != "verified"
+            or type(count) is not int or not 0 < count <= len(documents)):
+        raise ValueError("Invalid archive manifest")
+    payload = base64.b64decode("".join(
+        documents[f"{root}/parts/{part}"]["data"] for part in range(count)
+    ), validate=True)
+    if hashlib.sha256(payload).hexdigest() != manifest.get("sha256"):
+        raise ValueError("Archive checksum mismatch")
+    copy = json.loads(payload)
+    if (not isinstance(copy.get("data"), dict) or not isinstance(copy.get("photos"), dict)
+            or not all(isinstance(digest, str) and _DIGEST.fullmatch(digest)
+                       for digest in copy["photos"].values())):
+        raise ValueError("Invalid archive data")
+    return copy
+
+
+def _upgrade_existing(data):
+    """Reuse a single, previously confirmed setup without another migration."""
+    confirmed = []
+    for uid, user_data in data["users"].items():
+        documents = user_data.get("documents", {})
+        selection = documents.get(f"users/{uid}/classicImports/{_SELECTION}")
+        if not isinstance(selection, dict) or selection.get("state") != "confirmed":
+            continue
+        try:
+            copy_id = selection["copyId"]
+            archive = read_archive(documents, uid, copy_id)
+        except (ValueError, KeyError, TypeError, AttributeError, binascii.Error):
+            continue
+        confirmed.append({
+            "copyId": copy_id, "copy": archive, "owner": uid, "confirmed": True,
+            "navigation": selection.get("navigation"), "presets": selection.get("presets") or {},
+        })
+    return confirmed[0] if len(confirmed) == 1 else None
+
+
+def _public(home):
+    return {"home": None if home is None else {
+        key: value for key, value in home.items() if key != "owner"
+    }}
+
+
+class ClassicHomeView(HomeAssistantView):
+    url = "/api/homzia/app/classic-home"
+    name = "homzia:classic_app_home"
+    requires_auth = True
+
+    def __init__(self, store):
+        self.store = store
+
+    async def _current(self, data):
+        home = data.get(_LAYOUT)
+        if home is None and (home := _upgrade_existing(data)) is not None:
+            await self._save(data, home)
+        return home
+
+    async def _save(self, data, home):
+        updated = {**data, _LAYOUT: home}
+        await self.store.store.async_save(updated)
+        self.store.data = updated
+
+    async def get(self, request):
+        if not request[KEY_HASS_USER].is_active:
+            raise web.HTTPForbidden()
+        async with self.store.lock:
+            return self.json(_public(await self._current(await self.store.load())))
+
+    async def post(self, request):
+        user = request[KEY_HASS_USER]
+        if not user.is_active:
+            raise web.HTTPForbidden()
+        try:
+            body = await request.json()
+            action = body["action"]
+            copy_id = body.get("copyId")
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise web.HTTPBadRequest() from None
+
+        async with self.store.lock:
+            data = await self.store.load()
+            current = await self._current(data)
+            # _current can persist an upgrade. Keep that document on later saves.
+            data = await self.store.load()
+            if action == "publish" and current is None:
+                try:
+                    documents = data["users"].get(user.id, {}).get("documents", {})
+                    archive = read_archive(documents, user.id, copy_id)
+                except (ValueError, KeyError, TypeError, AttributeError, binascii.Error):
+                    raise web.HTTPBadRequest(text="The signed-in account has no such verified copy") from None
+                current = {
+                    "copyId": copy_id, "copy": archive, "owner": user.id,
+                    "confirmed": False, "navigation": None, "presets": {},
+                }
+                await self._save(data, current)
+                return self.json(_public(current))
+            if current is None or current["copyId"] != copy_id:
+                raise web.HTTPConflict(text="The shared home changed")
+            if action == "publish":
+                return self.json(_public(current))
+            if action == "confirm":
+                if current["confirmed"]:
+                    return self.json(_public(current))
+                updated = {**current, "confirmed": True}
+            elif action == "navigation":
+                value = body.get("navigation")
+                if not isinstance(value, list) or any(
+                        not isinstance(row, dict) or not isinstance(row.get("id"), str)
+                        for row in value):
+                    raise web.HTTPBadRequest()
+                updated = {**current, "navigation": transform(value)}
+            elif action == "preset":
+                section, row_id, value = body.get("section"), body.get("id"), body.get("value")
+                if (not isinstance(section, str) or section not in _PRESETS
+                        or not isinstance(row_id, str) or not row_id
+                        or (value is not None and not isinstance(value, dict))):
+                    raise web.HTTPBadRequest()
+                presets = dict(current["presets"])
+                if section not in presets:
+                    group = current["copy"]["data"].get(section, {})
+                    if not isinstance(group, dict):
+                        group = {}
+                    document = group.get("document") or {}
+                    items = group.get("items") or {}
+                    deleted = document.get("deletedItemIds") or {}
+                    if items:
+                        presets[section] = [{**row, "id": key} for key, row in items.items()
+                                            if isinstance(row, dict) and deleted.get(key) is not True]
+                    else:
+                        presets[section] = document.get("data") or []
+                rows = {row["id"]: row for row in presets[section]
+                        if isinstance(row, dict) and isinstance(row.get("id"), str)}
+                if value is None:
+                    rows.pop(row_id, None)
+                else:
+                    rows[row_id] = {**transform(value), "id": row_id}
+                presets[section] = list(rows.values())
+                updated = {**current, "presets": presets}
+            else:
+                raise web.HTTPBadRequest()
+
+            await self._save(data, updated)
+            return self.json(_public(updated))
+
+
+class ClassicHomePhotoView(HomeAssistantView):
+    url = "/api/homzia/app/classic-home/photo/{digest}"
+    name = "homzia:classic_app_home_photo"
+    requires_auth = True
+
+    def __init__(self, store):
+        self.store = store
+
+    def _path(self, owner, digest):
+        return Path(self.store.hass.config.path("homzia", "app_files", owner, digest))
+
+    async def get(self, request, digest):
+        if not request[KEY_HASS_USER].is_active:
+            raise web.HTTPForbidden()
+        if not _DIGEST.fullmatch(digest):
+            raise web.HTTPNotFound()
+        async with self.store.lock:
+            home = (await self.store.load()).get(_LAYOUT)
+            if home is None:
+                raise web.HTTPNotFound()
+            owner = (home["owner"] if digest in home["copy"]["photos"].values()
+                     else "classic_home")
+        hass = self.store.hass
+        path = self._path(owner, digest)
+        if not await hass.async_add_executor_job(path.is_file):
+            raise web.HTTPNotFound()
+        return web.FileResponse(path, headers={"Cache-Control": "private, no-store", "Content-Type": "image/png"})
+
+    async def put(self, request, digest):
+        if not request[KEY_HASS_USER].is_active:
+            raise web.HTTPForbidden()
+        if not _DIGEST.fullmatch(digest):
+            raise web.HTTPBadRequest()
+        if not request.content_length or request.content_length > 12 * 1024 * 1024:
+            raise web.HTTPBadRequest(text="Invalid photo size")
+        body = await request.read()
+        if hashlib.sha256(body).hexdigest() != digest:
+            raise web.HTTPBadRequest(text="Photo checksum mismatch")
+        path = self._path("classic_home", digest)
+
+        def save():
+            if path.is_file():
+                return
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            temporary = path.with_suffix(".pending")
+            temporary.write_bytes(body)
+            temporary.chmod(0o600)
+            os.replace(temporary, path)
+
+        async with self.store.lock:
+            if (await self.store.load()).get(_LAYOUT) is None:
+                raise web.HTTPNotFound()
+            await self.store.hass.async_add_executor_job(save)
+        return self.json({"stored": True})
