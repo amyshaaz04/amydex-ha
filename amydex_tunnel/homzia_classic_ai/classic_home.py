@@ -114,6 +114,8 @@ class ClassicHomeView(HomeAssistantView):
             if action == "reimport":
                 if current is None or current["copyId"] != body.get("previousCopyId"):
                     raise web.HTTPConflict(text="The shared home changed")
+                if current["confirmed"]:
+                    raise web.HTTPConflict(text="Migration is complete for this controller")
                 if not user.is_admin and user.id != current["owner"]:
                     raise web.HTTPForbidden(text="Only the installer or migration owner can reimport this setup")
             if action == "reimport" or (action == "publish" and current is None):
