@@ -1,28 +1,26 @@
 # Set up AmyDex Tunnel
 
-Keep your current remote connection running until the AmyDex hostname works from outside your network. Pick a new hostname for the test, such as `myhome.homzia.space`, so both tunnels can run during the changeover.
+## AmyDex
 
-## Create the route in AmyDex
+1. Enable Remote Access for the **Homzia Lite Classic** product and choose its managed domain under **Domain Link**.
+2. Open **Sites → [site] → Homzia Lite → Remote Access → Set up Home Assistant**.
+3. Create and copy a setup code for each controller. The code links to the first controller that redeems it.
 
-1. Go to **Hosting → Tunnels → Create tunnel** and name it **Home Assistant**.
-2. Open the tunnel and add an HTTP route. Choose a public hostname in your AmyDex-managed domain and set the origin to the Home Assistant listener, for example `http://127.0.0.1:8123` or `http://127.0.0.1:80`. Use the port shown in Home Assistant’s HTTP server settings or the port in its local URL. The add-on uses host networking so it can reach the local listener.
-3. Edit the named tunnel and choose **Download connector**. Downloading a fresh connector replaces older connector credentials for that tunnel.
-4. In the app’s configuration share, put the downloaded file at `connector.json`. Over Samba, find the folder ending in `_amydex_tunnel` in the `addon_configs` share. For a local install it is usually `local_amydex_tunnel`. Use a trusted local connection for this transfer.
-5. Start **AmyDex Tunnel**. The app imports the connector into private storage and removes the import file. Confirm **AmyDex connector imported** and **Tunnel configuration synchronized** in the app log, then check the tunnel status in AmyDex. Enable **Start on boot** after testing.
+## Home Assistant OS
 
-If your AmyDex installation issues one-time pairing codes, you can use **Configuration** to enter the HTTPS server URL and pairing code instead of importing a file. A saved connector is reused across restarts. Clear the consumed code after pairing. To replace a connector, import a freshly downloaded file and restart the app.
+1. Install **AmyDex Tunnel** from the AmyDex app repository.
+2. Open **Configuration**, paste the site setup code and save.
+3. Start the add-on, or restart it if prompted. Leave **Start on boot** enabled for continuing remote access.
+4. Open **Logs** to find the new address. For example, Oak House becomes `https://oak-house-homzialiteclassic.example.com` when the product uses `example.com`. Test that address from mobile data and sign in with your usual Home Assistant account.
 
-## Upgrading from 1.0.0
+AmyDex creates the tunnel and DNS record, keeping the same address when the add-on restarts. The add-on reads your home name from **Settings → System → General** and uses it as the tunnel name and in the DNS address. The add-on writes `/config/amydex-remote-access.json` in Home Assistant’s configuration folder, sets the external URL and configures the loopback proxy using the HTTP settings supported by your Home Assistant version, validates the change, and restarts Home Assistant if needed. It preserves the internal URL and existing trusted proxies. Connector credentials are kept in private add-on storage.
 
-Version 1.1.0 runs the connector supplied in AmyDex’s authorized download or pairing response. If you are using 1.0.0, download a fresh connector just before upgrading, put it in the app’s configuration share and then update the app. Downloading a replacement rotates the tunnel key, so complete the update and start the app before testing remote access. Keep a local Home Assistant session open during the upgrade.
+If you already have a remote connection, keep it running while you test the new address. Home Assistant’s local listener must use HTTP. The AmyDex public address uses HTTPS. If a setting the add-on needs to edit is managed by a YAML include or custom tag, the add-on preserves those files and reports the conflict in its log.
 
-## Home Assistant login and Companion app
+## Stop or revoke access
 
-- Use the public `https://` URL to open Home Assistant and sign in normally. Home Assistant authentication stays enabled.
-- If Home Assistant rejects forwarded headers or returns a proxy-related 400, enable **Trust X-Forwarded-For** and add the address of the immediate proxy shown in the Home Assistant log. For the loopback route, that is normally `127.0.0.1`. Preserve any trusted proxy still in use during testing. Older Home Assistant releases expose these options as `http.use_x_forwarded_for` and `http.trusted_proxies` in `configuration.yaml`.
-- Verify sign-in and live dashboard updates from mobile data. Set the working HTTPS URL as the Companion app’s external URL, then check that the app connects from mobile data. Once both work, you can stop the previous tunnel.
-- Leave inbound router ports closed. The add-on connects outward to the AmyDex server and its tunnel endpoint. Use a hostname already managed by AmyDex or set up the corresponding external DNS record.
+Clear the setup code and restart the add-on, or stop the add-on to disconnect it. To remove the tunnel and DNS record, use **Revoke remote access** on that installation in AmyDex. Keep the setup code private.
 
-## Stop or remove the tunnel
+## Existing AmyDex tunnels
 
-Stopping the app disconnects its local connector. To revoke its access or remove the managed DNS record, open the tunnel in AmyDex and use **Revoke connector** or **Delete tunnel**, respectively. Restoring the app on a different Home Assistant installation requires a fresh connector import or pairing.
+An imported `connector.json` or older AmyDex pairing code continues to work with the existing connector setup. The **Site setup code** field is for creating a new Homzia Lite Classic route.

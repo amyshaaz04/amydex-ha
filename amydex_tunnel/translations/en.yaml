@@ -1,7 +1,4 @@
 configuration:
-  server_url:
-    name: AmyDex server URL
-    description: HTTPS address from the AmyDex pairing details. Used when entering a pairing code.
-  pairing_code:
-    name: Pairing code
-    description: Optional one-time code from AmyDex. Clear the code after pairing succeeds.
+  site_setup_code:
+    name: Site setup code
+    description: Copy the site’s Home Assistant setup code from AmyDex Remote Access. Keep this code private.

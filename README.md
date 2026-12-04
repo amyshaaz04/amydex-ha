@@ -1,6 +1,6 @@
 # AmyDex Home Assistant repository
 
-**AmyDex Tunnel** connects a Home Assistant OS installation to a public HTTPS hostname on your AmyDex server. The public installer includes a pinned FRP client for 64-bit Intel/AMD and ARM Home Assistant OS. The AmyDex connector is delivered through an authorized connector download or one-time AmyDex pairing. Home Assistant handles sign-in for the web dashboard and Companion app.
+**AmyDex Tunnel** connects a Home Assistant OS installation to a public HTTPS hostname on your AmyDex server. The public installer includes a pinned FRP client for 64-bit Intel/AMD and ARM Home Assistant OS. The AmyDex connector is delivered through an authorized connector download or the site setup code. Home Assistant handles sign-in for the web dashboard and Companion app.
 
 ## Install in Home Assistant
 
@@ -20,4 +20,4 @@ Follow the [setup instructions](amydex_tunnel/DOCS.md) to connect the app to you
 2. In **Settings → Apps → Install app**, use **Check for updates** in the menu. Look under **Local apps** and install **AmyDex Tunnel**. Older versions call this section **Add-ons**. Restart Supervisor if the local app list still needs to be refreshed.
 3. Follow the [setup instructions](amydex_tunnel/DOCS.md) to create an AmyDex tunnel and connect the app.
 
-Run the local checks with `node --test tests/*.test.mjs` from this folder. Connection files and pairing codes are specific to one tunnel. Keep them out of the repository.
+Run the local checks with `npm --prefix amydex_tunnel ci && node --test tests/*.test.mjs` from this folder. Connection files and pairing codes are specific to one tunnel. Keep them out of the repository.

@@ -6,5 +6,7 @@ RUN cd /tmp && node download-frpc.mjs && tar -xzf frp.tar.gz && install -m 755 /
 FROM node:24-bookworm-slim
 WORKDIR /app
 COPY --from=frp /usr/local/bin/frpc /usr/local/bin/frpc
-COPY start.mjs ./
+COPY package.json package-lock.json ./
+RUN npm ci --omit=dev --ignore-scripts
+COPY start.mjs connector-installer.mjs home-assistant.mjs supervisor-http.mjs discovery.mjs ./
 ENTRYPOINT ["node", "/app/start.mjs"]

@@ -1,24 +1,31 @@
 name: AmyDex Tunnel
-version: "1.1.0"
+version: "1.3.1"
 slug: amydex_tunnel
 description: Connect Home Assistant to your AmyDex HTTPS tunnel.
+url: https://github.com/amyshaaz04/amydex-ha/tree/main/amydex_tunnel
 arch:
   - amd64
   - aarch64
 startup: application
 boot: manual
 init: true
-breaking_versions:
-  - "1.1.0"
 host_network: true
+hassio_api: true
+homeassistant_api: true
+hassio_role: homeassistant
 map:
   - addon_config:rw
+  - homeassistant_config:rw
 backup_exclude:
   - amydex-connector.json
   - connector.json
   - .connector-*
+  - .amydex-*
+  - amydex-home.json
+  - amydex-home.json.controller-key
+  - amydex-restart-pending
+  - options.json
 options:
-  server_url: "https://amydex.amyshaaz.com"
+  site_setup_code: ""
 schema:
-  server_url: str
-  pairing_code: password?
+  site_setup_code: password?

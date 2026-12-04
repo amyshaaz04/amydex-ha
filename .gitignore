@@ -4,3 +4,6 @@ amydex-connector.json
 .connector-*
 options.json
 *.key
+
+node_modules/
+*.controller-key
