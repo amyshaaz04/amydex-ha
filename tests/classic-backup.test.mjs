@@ -51,7 +51,10 @@ async function fixture(t, failCompletion = false) {
 
 test('uploads the native full archive byte for byte and deletes only the temporary local copy', async t => {
   const { archive, calls, request } = await fixture(t);
-  assert.equal((await createClassicBackup(request)).bytes, archive.length);
+  const progress = [];
+  assert.equal((await createClassicBackup({ ...request, onProgress: value => progress.push(value) })).bytes, archive.length);
+  assert.deepEqual([...new Set(progress.map(value => value.phase))], ['checking', 'creating', 'reading', 'uploading', 'verifying']);
+  assert.equal(progress.findLast(value => value.phase === 'uploading').bytes, archive.length);
   assert.deepEqual(calls, [
     'HEAD /api/v1/classic-backup', 'POST /backups/new/full', 'GET /backups/a1b2c3d4/download',
     'POST /api/v1/classic-backup', 'PUT /api/v1/classic-backup?part=1',
@@ -74,7 +77,38 @@ test('the backup panel limits access to ingress and checks form authorization', 
   t.after(() => panel.close());
   const url = 'http://127.0.0.1:' + panel.address().port;
   const page = await (await fetch(url)).text();
-  assert.match(page, /Enable Classic backups/);
+  assert.match(page, /enable backups/);
   assert.match(page, /disabled>Back Up Now/);
   assert.equal((await fetch(url, { method: 'POST', body: new URLSearchParams({ action: 'backup' }) })).status, 403);
+});
+
+test('the daily schedule can change live and survives a restart', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'classic-panel-test-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const stateFile = join(directory, 'status.json');
+  const updatedAt = new Date().toISOString();
+  await writeFile(stateFile, JSON.stringify({ updatedAt, bytes: 1024 }), { mode: 0o600 });
+  const config = {
+    enabled: true, port: 0, ingressAddress: '127.0.0.1', stateFile,
+    getEnrollment: async () => { throw new Error('Test workspace is offline'); },
+  };
+  const panel = await startClassicBackupPanel(config);
+  t.after(() => panel.close());
+  const base = 'http://127.0.0.1:' + panel.address().port;
+  const html = await (await fetch(base)).text();
+  const csrf = /name="csrf" value="([a-f0-9]+)"/.exec(html)?.[1];
+  assert.ok(csrf);
+  assert.equal((await (await fetch(base + '/status')).json()).schedule, true);
+  assert.equal((await fetch(base, {
+    method: 'POST', redirect: 'manual', body: new URLSearchParams({ csrf, action: 'pause' }),
+  })).status, 303);
+  const paused = await (await fetch(base + '/status')).json();
+  assert.equal(paused.schedule, false);
+  assert.equal(paused.updatedAt, updatedAt);
+  assert.equal(paused.available, true);
+  const restarted = await startClassicBackupPanel(config);
+  t.after(() => restarted.close());
+  const state = await (await fetch('http://127.0.0.1:' + restarted.address().port + '/status')).json();
+  assert.equal(state.schedule, false);
+  assert.equal(state.updatedAt, updatedAt);
 });

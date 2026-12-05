@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
-import { mkdtemp, open, rm } from 'node:fs/promises';
+import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +13,13 @@ import { savePrivate } from './home-assistant.mjs';
 const day = 24 * 60 * 60 * 1000;
 const maxBytes = 16 * 1024 ** 3;
 const product = 'Homzia Lite Classic';
+const phaseLabels = {
+  checking: 'Checking AmyDex',
+  creating: 'Creating the Home Assistant backup',
+  reading: 'Preparing the archive',
+  uploading: 'Uploading to AmyDex',
+  verifying: 'Verifying and saving the latest copy',
+};
 
 function supervisorRequest(fetcher, token, path, init = {}, timeout = 30_000) {
   return fetcher(new URL(path, 'http://supervisor'), {
@@ -25,8 +32,17 @@ function supervisorRequest(fetcher, token, path, init = {}, timeout = 30_000) {
 
 async function result(response, message) {
   if (!response.ok) {
-    await response.body?.cancel();
-    throw new Error(message + ' (HTTP ' + response.status + ').');
+    let detail = '';
+    if (response.headers.get('content-type')?.includes('application/json')) {
+      const data = await response.json().catch(() => null);
+      const value = data?.message ?? data?.error;
+      if (typeof value === 'string') detail = value
+        .replace(/(?:Bearer\s+|adr_)[\w.-]+/gi, '[hidden]')
+        .replace(/[a-f0-9]{40,}/gi, '[hidden]').replace(/\s+/g, ' ').slice(0, 180);
+    } else {
+      await response.body?.cancel();
+    }
+    throw new Error(message + ' (HTTP ' + response.status + ').' + (detail ? ' ' + detail : ''));
   }
   return response.json();
 }
@@ -44,17 +60,20 @@ function workspaceRequest(fetcher, enrollment, path = '', init = {}, timeout = 1
   });
 }
 
-export async function createClassicBackup({ enrollment, token, fetcher = fetch, makeId = () => randomBytes(8).toString('hex') }) {
+export async function createClassicBackup({ enrollment, token, fetcher = fetch,
+  makeId = () => randomBytes(8).toString('hex'), onProgress = () => {} }) {
   const directory = await mkdtemp(join(tmpdir(), 'amydex-classic-backup-'));
   const archive = join(directory, 'backup.tar');
   let slug, upload;
   try {
+    onProgress({ phase: 'checking' });
     // Check the enrolled product and storage without creating a local backup.
     const ready = await workspaceRequest(fetcher, enrollment, '', { method: 'HEAD' });
     if (!ready.ok) {
       throw new Error('AmyDex backup storage is unavailable (HTTP ' + ready.status + ').');
     }
     const name = 'AmyDex Classic ' + makeId();
+    onProgress({ phase: 'creating' });
     const created = await result(await supervisorRequest(fetcher, token, '/backups/new/full', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -65,25 +84,35 @@ export async function createClassicBackup({ enrollment, token, fetcher = fetch, 
       throw new Error('Home Assistant did not return a completed backup.');
     }
     slug = candidate;
+    onProgress({ phase: 'reading' });
     const download = await supervisorRequest(fetcher, token, '/backups/' + slug + '/download', {}, 1_800_000);
     if (!download.ok || !download.body) {
       await download.body?.cancel();
       throw new Error('Home Assistant could not provide the backup file.');
     }
     let bytes = 0;
+    const declared = download.headers.get('content-length');
+    const expected = Number(declared) || null;
+    if (expected > maxBytes) {
+      await download.body.cancel();
+      throw new Error('The backup exceeds the 16 GiB limit.');
+    }
     const bound = new Transform({
       transform(chunk, _encoding, callback) {
         bytes += chunk.length;
         if (bytes > maxBytes) callback(new Error('The backup exceeds the 16 GiB limit.'));
-        else callback(null, chunk);
+        else {
+          onProgress({ phase: 'reading', bytes, total: expected });
+          callback(null, chunk);
+        }
       },
     });
     await pipeline(Readable.fromWeb(download.body), bound, createWriteStream(archive, { mode: 0o600 }));
-    const declared = download.headers.get('content-length');
     if (bytes < 1024 || (declared !== null && Number(declared) !== bytes)) {
       throw new Error('Home Assistant returned an incomplete backup archive.');
     }
 
+    onProgress({ phase: 'uploading', bytes: 0, total: bytes });
     const started = await result(await workspaceRequest(fetcher, enrollment, '', {
       method: 'POST', headers: { 'X-Backup-Bytes': String(bytes) },
     }), 'AmyDex could not start the upload');
@@ -93,17 +122,20 @@ export async function createClassicBackup({ enrollment, token, fetcher = fetch, 
     }
     upload = started.token;
     const headers = { 'X-Backup-Upload': upload };
-    const etags = [];
+    const etags = new Array(Math.ceil(bytes / started.chunk_bytes));
+    let nextPart = 0, sent = 0, failed = false;
     const file = await open(archive, 'r');
-    try {
-      for (let offset = 0; offset < bytes;) {
+    const sendParts = async () => {
+      while (!failed && nextPart < etags.length) {
+        const index = nextPart++;
+        const offset = index * started.chunk_bytes;
         const chunk = Buffer.allocUnsafe(Math.min(started.chunk_bytes, bytes - offset));
         for (let filled = 0; filled < chunk.length;) {
           const { bytesRead } = await file.read(chunk, filled, chunk.length - filled, offset + filled);
           if (!bytesRead) throw new Error('The local backup file ended unexpectedly.');
           filled += bytesRead;
         }
-        const part = etags.length + 1;
+        const part = index + 1;
         let ack;
         // Retrying the same part number is safe until completion.
         for (let attempt = 0; attempt < 3; attempt++) {
@@ -118,12 +150,22 @@ export async function createClassicBackup({ enrollment, token, fetcher = fetch, 
           }
         }
         if (!/^[a-f0-9]{32}$/i.test(ack?.etag ?? '')) throw new Error('AmyDex did not verify a backup part.');
-        etags.push(ack.etag);
-        offset += chunk.length;
+        etags[index] = ack.etag;
+        sent += chunk.length;
+        onProgress({ phase: 'uploading', bytes: sent, total: bytes });
       }
+    };
+    try {
+      const workers = await Promise.allSettled(Array.from(
+        { length: Math.min(3, etags.length) },
+        () => sendParts().catch(error => { failed = true; throw error; }),
+      ));
+      const failure = workers.find(worker => worker.status === 'rejected');
+      if (failure) throw failure.reason;
     } finally {
       await file.close();
     }
+    onProgress({ phase: 'verifying', bytes, total: bytes });
     const completed = await result(await workspaceRequest(fetcher, enrollment, '', {
       method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' },
       body: JSON.stringify({ etags }),
@@ -162,24 +204,59 @@ export async function startClassicBackupPanel({
 }) {
   const csrf = randomBytes(24).toString('hex');
   let state = await readOptional(stateFile) || {};
-  let pending;
+  let schedule = state.configEnabled === enabled ? state.schedule === true : enabled;
+  let pending, progress, startedAt;
+  let writes = Promise.resolve();
+  let available = state.updatedAt ? true : null;
+  let checkingLatest = Boolean(getEnrollment);
+  const saveState = () => {
+    const document = JSON.stringify({ ...state, configEnabled: enabled, schedule });
+    const write = writes.then(() => savePrivate(stateFile, document));
+    writes = write.catch(() => {});
+    return write;
+  };
+  const [style, script] = await Promise.all(
+    ['classic-backup-panel.css', 'classic-backup-panel.js'].map(file =>
+      readFile(new URL(file, import.meta.url), 'utf8')),
+  );
+  if (getEnrollment) void (async () => {
+    const latest = await workspaceRequest(fetch, await getEnrollment(), '', { method: 'HEAD' }, 12_000);
+    const date = latest.headers.get('x-backup-updated');
+    if (latest.status === 204 && !state.updatedAt) available = false;
+    if (latest.status === 200) {
+      available = true;
+      if (!state.updatedAt && date && Number.isFinite(Date.parse(date))) {
+        state = { ...state, updatedAt: date };
+      }
+    }
+    await latest.body?.cancel();
+  })().catch(() => {}).finally(() => { checkingLatest = false; });
   const run = () => {
-    if (pending || !enabled || !getEnrollment) return;
+    if (pending || !getEnrollment) return;
+    startedAt = new Date().toISOString();
+    progress = { phase: 'checking' };
     pending = (async () => {
       try {
-        const saved = await createClassicBackup({ enrollment: await getEnrollment(), token });
+        const saved = await createClassicBackup({
+          enrollment: await getEnrollment(), token, onProgress: value => { progress = value; },
+        });
         state = { ...saved, error: null };
+        available = true;
         console.log('AmyDex saved the latest Classic backup.');
       } catch(error) {
-        state = { ...state, error: error.message };
-        console.warn('Classic backup: ' + error.message);
+        const stage = phaseLabels[progress?.phase] ?? 'Checking connection';
+        const detail = ['TimeoutError', 'AbortError'].includes(error.name)
+          ? 'The request timed out. Try again once Home Assistant is ready.'
+          : error.message;
+        state = { ...state, error: stage + ': ' + detail };
+        console.warn('Classic backup: ' + state.error);
       }
-      await savePrivate(stateFile, JSON.stringify(state));
+      await saveState();
     })().catch(() => console.warn('Could not save Classic backup status.'))
-      .finally(() => { pending = undefined; });
+      .finally(() => { pending = undefined; progress = undefined; });
   };
   const automatic = () => {
-    if (Date.now() - (Date.parse(state.updatedAt) || 0) >= day) run();
+    if (schedule && Date.now() - (Date.parse(state.updatedAt) || 0) >= day) run();
   };
   const first = setTimeout(automatic, 60_000);
   const repeat = setInterval(automatic, 60 * 60 * 1000);
@@ -195,8 +272,22 @@ export async function startClassicBackupPanel({
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
+    response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
     const url = new URL(request.url, 'http://ingress');
+    if (request.method === 'GET' && url.pathname === '/status') {
+      response.setHeader('Content-Type', 'application/json; charset=utf-8');
+      response.end(JSON.stringify({
+        configured: Boolean(getEnrollment), schedule, available, checkingLatest, startedAt,
+        progress, updatedAt: state.updatedAt, bytes: state.bytes, error: state.error,
+      }));
+      return;
+    }
+    if (request.method === 'GET' && ['/panel.css', '/panel.js'].includes(url.pathname)) {
+      const css = url.pathname.endsWith('.css');
+      response.setHeader('Content-Type', css ? 'text/css; charset=utf-8' : 'text/javascript; charset=utf-8');
+      response.end(css ? style : script);
+      return;
+    }
     if (request.method === 'POST' && url.pathname === '/') {
       let data = '';
       for await (const chunk of request) {
@@ -229,11 +320,20 @@ export async function startClassicBackupPanel({
         }
         return;
       }
-      if (form.get('action') !== 'backup' || !enabled || !getEnrollment) {
-        response.writeHead(409).end('Enable Classic backups in AmyDex Configuration first.');
+      if (!getEnrollment) {
+        response.writeHead(409).end('Add the Classic site setup code in AmyDex Configuration.');
         return;
       }
-      run();
+      const action = form.get('action');
+      if (action === 'backup') run();
+      else if (action === 'enable' || action === 'pause') {
+        schedule = action === 'enable';
+        await saveState();
+        if (schedule) automatic();
+      } else {
+        response.writeHead(400).end('Unknown backup action.');
+        return;
+      }
       response.writeHead(303, { Location: './' }).end();
       return;
     }
@@ -242,18 +342,27 @@ export async function startClassicBackupPanel({
       return;
     }
     response.setHeader('Content-Type', 'text/html; charset=utf-8');
-    response.end(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>AmyDex Classic Backups</title>
-${pending ? '<meta http-equiv="refresh" content="5">' : ''}
-<style>html{color-scheme:light dark;font:16px system-ui}main{max-width:42rem;margin:3rem auto;padding:0 1rem}button{font:inherit;padding:.65rem 1rem;margin:.25rem .75rem .25rem 0}p{line-height:1.5}</style>
-<main><h1>${product} backups</h1>
-<p>${getEnrollment && enabled ? 'Automatic backup is on. AmyDex keeps the latest full backup.' : 'To run backups, enter the Classic site setup code and turn on Enable Classic backups in AmyDex Configuration.'}</p>
-${state.updatedAt ? '<p>Last successful backup: '+escapeHtml(state.updatedAt)+'</p>' : ''}
-${state.error ? '<p role="alert">'+escapeHtml(state.error)+'</p>' : ''}
-${pending ? '<p role="status">Creating and uploading the backup…</p>' : ''}
+    response.end(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AmyDex · Classic backups</title><link rel="stylesheet" href="./panel.css"><script defer src="./panel.js"></script></head>
+<body><main>
+<header class="page-heading"><div class="brand"><span class="brand-mark" aria-hidden="true">A</span><strong>AmyDex</strong></div>
+<h1>${product} backups</h1><p>Full Home Assistant backups with one latest copy per controller.</p></header>
 <form method="post" action="./"><input type="hidden" name="csrf" value="${csrf}">
-<button name="action" value="backup" ${enabled && getEnrollment && !pending ? '' : 'disabled'}>Back Up Now</button>
-<button name="action" value="download" ${getEnrollment ? '' : 'disabled'}>Download Latest Backup</button></form></main></html>`);
+<section class="card" aria-labelledby="activity-heading">
+<div class="card-heading"><div><h2 id="activity-heading">Backup activity</h2>
+<p id="stage" role="status">${pending ? phaseLabels[progress?.phase] : 'Ready'}</p></div>
+<button class="primary" id="run" name="action" value="backup" ${getEnrollment && !pending ? '' : 'disabled'}>Back Up Now</button></div>
+<div id="progress-row" ${pending ? '' : 'hidden'}><progress id="progress" aria-label="Backup progress"></progress><p id="transfer" class="detail"></p></div>
+<p id="error" class="alert" role="alert" ${state.error ? '' : 'hidden'}>${escapeHtml(state.error ?? '')}</p>
+<p id="poll-note" class="detail" hidden>Could not refresh the status. Retrying…</p></section>
+<section class="card" aria-labelledby="latest-heading"><div class="card-heading"><div><h2 id="latest-heading">Latest backup</h2>
+<p id="last-copy">${state.updatedAt ? escapeHtml(state.updatedAt) : checkingLatest ? 'Checking for a saved backup…' : available === false ? 'No backup saved yet.' : 'Backup status unavailable.'}</p></div>
+<button id="download" name="action" value="download" ${getEnrollment && available !== false ? '' : 'disabled'}>Download Latest Backup</button></div></section>
+<section class="card" aria-labelledby="schedule-heading"><div class="card-heading"><div><h2 id="schedule-heading">Automatic backups</h2>
+<p id="schedule-note">${!getEnrollment ? 'Enter your Classic site setup code in AmyDex Configuration to enable backups.'
+  : schedule ? 'On · Runs once a day' : 'Paused'}</p></div>
+<button id="schedule" name="action" value="${schedule ? 'pause' : 'enable'}" ${getEnrollment ? '' : 'disabled'}>${schedule ? 'Pause daily backups' : 'Enable daily backups'}</button></div></section>
+</form></main></body></html>`);
   };
   const server = createServer((request, response) => {
     void handle(request, response).catch(() => {
