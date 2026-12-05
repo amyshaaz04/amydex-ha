@@ -30,3 +30,13 @@ In AmyDex, enable AI Access for the product and site and assign a provider key. 
 ## Existing AmyDex tunnels
 
 An imported `connector.json` or older AmyDex pairing code continues to work with the existing connector setup. The **Site setup code** field is for creating a new Homzia Lite Classic route.
+
+## Homzia Lite Classic backups
+
+1. In AmyDex, use the Home Assistant setup code for the customer's **Homzia Lite Classic** site.
+2. In Home Assistant, go to **Settings → Apps → AmyDex → Configuration**. Turn on **Enable Classic backups**, save, and restart the app if prompted. Leave **Start on boot** enabled for the daily schedule.
+3. Select **Open Web UI**. **Back Up Now** creates and uploads a native full Home Assistant backup. The automatic backup uses the same process once a day. The panel shows the last successful run.
+
+AmyDex stores one encrypted cloud copy per enrolled controller in the **Homzia Lite Classic** backup bucket. An upload commits to `<home name>/latest.tar` only after all parts complete. A failed upload leaves the previous copy available. Homes that share a name get separate folders. The native archive can include Home Assistant credentials, databases, apps, and media. The maximum archive size is 16 GiB.
+
+Use **Download Latest Backup** to download the original Home Assistant `latest.tar`. The site owner can also download it from the controller's record in AmyDex under **Remote Access**, including while the controller is offline. Upload the archive in Home Assistant's backup restore screen or during setup on replacement hardware.

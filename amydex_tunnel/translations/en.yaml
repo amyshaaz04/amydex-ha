@@ -5,3 +5,6 @@ configuration:
   install_classic_ai:
     name: Install Homzia Lite Classic AI
     description: Install Classic AI and migration storage on this controller. The first install checks the configuration and restarts Home Assistant. Site AI Access in AmyDex controls availability after installation.
+  classic_backups:
+    name: Enable Classic backups
+    description: Upload one daily full backup to AmyDex. Open the AmyDex web UI to back up now or download the latest copy.

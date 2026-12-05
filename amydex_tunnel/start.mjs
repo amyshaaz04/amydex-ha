@@ -10,6 +10,7 @@ import { amydexDiscovery } from './discovery.mjs';
 import { configureProxy, confirmProxy, inspectHome, readHomeName } from './supervisor-http.mjs';
 import { requestClassicAi, startClassicAiBroker } from './classic-ai.mjs';
 import { installClassicIntegration } from './install-classic.mjs';
+import { startClassicBackupPanel } from './classic-backup.mjs';
 
 const fallbackServer = 'https://amydex.amyshaaz.com';
 export { configureConnector, startConnector };
@@ -71,11 +72,17 @@ async function start() {
   const legacyPairing = /^[a-f0-9]{32}$/.test(code);
   let pendingConfirmation;
   let connector;
+  let getBackupEnrollment;
   if (code && !legacyPairing) {
     pendingConfirmation = await configureHomeTunnel({
       options, identityFile, stateFile,
       homeConfig: {file:'/homeassistant/configuration.yaml',metadataFile:'/homeassistant/amydex-remote-access.json',
         restartMarker:'/data/amydex-restart-pending',token:process.env.SUPERVISOR_TOKEN},
+    });
+    getBackupEnrollment = async () => ({
+      origin: await amydexDiscovery.resolve(fallbackServer),
+      code,
+      controllerKey: await readFile(stateFile + '.controller-key', 'utf8'),
     });
     try {
       const enrollment = {
@@ -114,6 +121,17 @@ async function start() {
   } else {
     connector = await configureConnector({inbox:'/config/connector.json',identityFile,
       options:legacyPairing?{...options,pairing_code:code}:options,runtimeDir});
+  }
+  try {
+    const panel = await startClassicBackupPanel({
+      enabled: options.classic_backups === true,
+      getEnrollment: getBackupEnrollment,
+      token: process.env.SUPERVISOR_TOKEN,
+      stateFile: '/data/classic-backup-status.json',
+    });
+    panel.unref();
+  } catch (error) {
+    console.warn('Could not open the AmyDex backup panel: ' + error.message);
   }
   await startConnector(connector || await readOptional(identityFile), {identityFile, runtimeDir, frpc:'/usr/local/bin/frpc'});
   if(pendingConfirmation)await confirmProxy(pendingConfirmation,process.env.SUPERVISOR_TOKEN);

@@ -12,7 +12,7 @@ Open **Settings → Apps → Install app → Repositories**, add the URL below, 
 https://github.com/amyshaaz04/amydex-ha
 ```
 
-Follow the [setup instructions](amydex_tunnel/DOCS.md) to connect the app to your AmyDex tunnel.
+Follow the [setup instructions](amydex_tunnel/DOCS.md) to connect the app to your AmyDex tunnel. For Classic sites, see [Homzia Lite Classic backups](amydex_tunnel/DOCS.md#homzia-lite-classic-backups).
 
 ## Install from this folder
 
