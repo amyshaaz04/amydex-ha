@@ -15,7 +15,7 @@ export function localConfig(config,caPath,port,password){
  const pinned=config.replace(/^transport\.tls\.trustedCaFile = .*$/m,'transport.tls.trustedCaFile = '+JSON.stringify(caPath));
  return `webServer.addr = "127.0.0.1"\nwebServer.port = ${port}\nwebServer.user = "remotedex"\nwebServer.password = ${JSON.stringify(password)}\n`+pinned;
 }
-export async function runManagedAgent({bundleFile,frpc,stateDir,resolveOrigin,interval=10000,fetcher=fetch}){
+export async function runManagedAgent({bundleFile,frpc,stateDir,resolveOrigin,interval=10000,fetcher=fetch,handleSignals=true}){
  process.umask(0o077);
  const bundle=JSON.parse(readFileSync(bundleFile,'utf8'));
  if(bundle.version!==2||!/^[a-f0-9]{24}$/.test(bundle.tunnelId)||!/^[a-f0-9]{64}$/.test(bundle.token))throw Error('Invalid RemoteDex connector file');
@@ -87,6 +87,6 @@ export async function runManagedAgent({bundleFile,frpc,stateDir,resolveOrigin,in
   process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop);
   await stopChild();for(const bridge of bridges.values())bridge.close();bridges.clear();
  };
- process.once('SIGTERM',stop);process.once('SIGINT',stop);
+ if(handleSignals){process.once('SIGTERM',stop);process.once('SIGINT',stop);}
  await loop();return {stop};
 }

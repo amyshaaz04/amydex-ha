@@ -1,5 +1,5 @@
 name: AmyDex
-version: "1.4.3"
+version: "1.4.4"
 slug: amydex_tunnel
 description: AmyDex HTTPS access and Homzia Lite Classic backups.
 url: https://github.com/amyshaaz04/amydex-ha/tree/main/amydex_tunnel
@@ -14,7 +14,7 @@ hassio_api: true
 homeassistant_api: true
 hassio_role: manager
 ingress: true
-ingress_port: 8099
+ingress_port: 0
 panel_admin: true
 panel_title: AmyDex
 panel_icon: mdi:backup-restore
@@ -33,8 +33,8 @@ backup_exclude:
   - options.json
 options:
   site_setup_code: ""
-  install_classic_ai: false
-  classic_backups: false
+  install_classic_ai: true
+  classic_backups: true
 schema:
   site_setup_code: password?
   install_classic_ai: bool?

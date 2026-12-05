@@ -3,19 +3,19 @@
 ## AmyDex
 
 1. Enable Remote Access for the **Homzia Lite Classic** product and choose its managed domain under **Domain Link**.
-2. Open **Sites → [site] → Homzia Lite → Remote Access → Set up Home Assistant**.
+2. Open **Sites → [site] → Homzia Lite Classic → Remote Access → Set up Home Assistant**.
 3. Create and copy a setup code for each controller. The code links to the first controller that redeems it.
 
 ## Home Assistant OS
 
 1. Install **AmyDex** from the AmyDex app repository.
 2. Open **Configuration**, paste the site setup code and save.
-3. Start the add-on, or restart it if prompted. Leave **Start on boot** enabled for continuing remote access.
-4. Open **Logs** to find the new address. For example, Oak House becomes `https://oak-house-homzialiteclassic.example.com` when the product uses `example.com`. Test that address from mobile data and sign in with your usual Home Assistant account.
+3. If Home Assistant prompts to start or restart AmyDex after installation, let it do so. Keep **Start on boot** enabled. Once AmyDex is running, it sets up the controller and retries automatically.
+4. Open **AmyDex** in the sidebar for setup and backup status. Find the new address in **Logs**. For example, Oak House becomes `https://oak-house-homzialiteclassic.example.com` when the product uses `example.com`. Test that address from mobile data and sign in with your usual Home Assistant account.
 
 AmyDex creates the tunnel and DNS record, keeping the same address when the add-on restarts. The add-on reads your home name from **Settings → System → General** and uses it as the tunnel name and in the DNS address. The add-on writes `/config/amydex-remote-access.json` in Home Assistant’s configuration folder, sets the external URL and configures the loopback proxy using the HTTP settings supported by your Home Assistant version, validates the change, and restarts Home Assistant if needed. It preserves the internal URL and existing trusted proxies. Connector credentials are kept in private add-on storage.
 
-If you already have a remote connection, keep it running while you test the new address. Home Assistant’s local listener must use HTTP. The AmyDex public address uses HTTPS. If a setting the add-on needs to edit is managed by a YAML include or custom tag, the add-on preserves those files and reports the conflict in its log.
+If you already have a remote connection, keep it running while you test the new address. Home Assistant’s local listener must use HTTP. The AmyDex public address uses HTTPS. If a setting the add-on needs to edit is managed by a YAML include or custom tag, the add-on preserves those files and shows the conflict in the AmyDex sidebar. If the configuration check fails, AmyDex skips the change or rolls back its own edit and retries without restarting Home Assistant.
 
 ## Stop or revoke access
 
@@ -23,9 +23,9 @@ Clear the setup code and restart the add-on, or stop the add-on to disconnect it
 
 ## Classic AI and migration storage
 
-Update AmyDex to 1.3.3 or later. Keep the existing Classic site setup code and enable **Install Homzia Lite Classic AI** under Configuration. Start or restart AmyDex after saving. The add-on installs the bundled component once, checks Home Assistant configuration, and restarts Home Assistant. Check the AmyDex log for the installation result.
+AmyDex 1.4.4 installs the bundled Classic AI and migration component by default after you save a Classic site setup code and start the add-on. The first setup checks Home Assistant configuration and may restart Home Assistant. Check the AmyDex log for the installation result.
 
-In AmyDex, enable AI Access for the product and site and assign a provider key. The site's AI Access switch controls the AI icon and chat access after setup. The provider key stays on the server and controller. Classic's **Migrate Data** flow can also store and verify a copy of the old setup on this controller.
+Assign a provider key to the Classic product in AmyDex to make it available by default to its sites, or assign a site-specific key. The site's AI Access setting controls the AI icon and chat after setup. Classic's **Migrate Data** flow can also store and verify a copy of the old setup on this controller.
 
 ## Existing AmyDex tunnels
 
@@ -34,7 +34,7 @@ An imported `connector.json` or older AmyDex pairing code continues to work with
 ## Homzia Lite Classic backups
 
 1. In AmyDex, use the Home Assistant setup code for the customer's **Homzia Lite Classic** site.
-2. In Home Assistant, open **AmyDex** from the sidebar or select **Open Web UI** from the app page. Select **Enable daily backups** to apply the schedule immediately. Leave **Start on boot** enabled.
+2. Daily backups are enabled by default for Classic. In Home Assistant, open **AmyDex** from the sidebar or select **Open Web UI** from the app page to view the schedule or pause it. Leave **Start on boot** enabled.
 3. **Back Up Now** creates and uploads a native full Home Assistant backup. The automatic backup uses the same process once a day. The panel shows the current stage, uploaded bytes, and last successful backup.
 
 AmyDex stores one encrypted cloud copy per enrolled controller in the **Homzia Lite Classic** backup bucket. An upload commits to `<home name>/latest.tar` only after all parts complete. A failed upload leaves the previous copy available. Homes that share a name get separate folders. The native archive can include Home Assistant credentials, databases, apps, and media. The maximum archive size is 16 GiB.

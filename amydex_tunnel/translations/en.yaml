@@ -4,7 +4,7 @@ configuration:
     description: Copy the site’s Home Assistant setup code from AmyDex Remote Access. Keep this code private.
   install_classic_ai:
     name: Install Homzia Lite Classic AI
-    description: Install Classic AI and migration storage on this controller. The first install checks the configuration and restarts Home Assistant. Site AI Access in AmyDex controls availability after installation.
+    description: On by default for Classic setup codes. The first install checks the configuration and may restart Home Assistant. The site's AI Access and provider key still control availability.
   classic_backups:
     name: Classic backup schedule at restart
-    description: Changing this switch applies when AmyDex restarts. Use the AmyDex web UI to enable or pause daily backups immediately, run a manual backup, or download the latest copy.
+    description: Daily Classic backups are on by default. Use the AmyDex web UI to pause them immediately, run a manual backup, or download the latest copy.

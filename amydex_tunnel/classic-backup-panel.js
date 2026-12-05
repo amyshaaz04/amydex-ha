@@ -11,6 +11,8 @@ const readableBytes = bytes => new Intl.NumberFormat(undefined, { maximumFractio
 const dateTime = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 function render(status) {
+  element('setup-card').hidden = !status.setup;
+  element('setup-message').textContent = status.setup?.message ?? '';
   const job = status.progress;
   element('stage').textContent = job ? phases[job.phase] : status.error ? 'Last run failed' : 'Ready';
   element('progress-row').hidden = !job;
@@ -46,7 +48,7 @@ function render(status) {
   element('schedule').value = status.schedule ? 'pause' : 'enable';
   element('schedule').textContent = status.schedule ? 'Pause daily backups' : 'Enable daily backups';
   element('schedule-note').textContent = !status.configured
-    ? 'Enter your Classic site setup code in AmyDex Configuration to enable backups.'
+    ? status.setup ? 'Available after Classic setup completes.' : 'Enter your Classic site setup code in AmyDex Configuration to enable backups.'
     : status.schedule ? 'On · Runs once a day' : 'Paused · Manual backups are available';
 }
 

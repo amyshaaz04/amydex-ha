@@ -200,15 +200,18 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({
 }[c]));
 
 export async function startClassicBackupPanel({
-  enabled, getEnrollment, token, stateFile, port = 8099, ingressAddress = '172.30.32.2',
+  enabled, getEnrollment, token, stateFile, getSetup = () => undefined,
+  port = 8099, ingressAddress = '172.30.32.2',
 }) {
   const csrf = randomBytes(24).toString('hex');
-  let state = await readOptional(stateFile) || {};
+  let state = await readOptional(stateFile).catch(() => {
+    console.warn('Could not read the saved backup status. Checking AmyDex when setup is ready.');
+  }) || {};
   let schedule = state.configEnabled === enabled ? state.schedule === true : enabled;
   let pending, progress, startedAt;
   let writes = Promise.resolve();
   let available = state.updatedAt ? true : null;
-  let checkingLatest = Boolean(getEnrollment);
+  let checkingLatest = false;
   const saveState = () => {
     const document = JSON.stringify({ ...state, configEnabled: enabled, schedule });
     const write = writes.then(() => savePrivate(stateFile, document));
@@ -219,7 +222,8 @@ export async function startClassicBackupPanel({
     ['classic-backup-panel.css', 'classic-backup-panel.js'].map(file =>
       readFile(new URL(file, import.meta.url), 'utf8')),
   );
-  if (getEnrollment) void (async () => {
+  const checkLatest = async () => {
+    checkingLatest = true;
     const latest = await workspaceRequest(fetch, await getEnrollment(), '', { method: 'HEAD' }, 12_000);
     const date = latest.headers.get('x-backup-updated');
     if (latest.status === 204 && !state.updatedAt) available = false;
@@ -230,7 +234,10 @@ export async function startClassicBackupPanel({
       }
     }
     await latest.body?.cancel();
-  })().catch(() => {}).finally(() => { checkingLatest = false; });
+  };
+  const refreshLatest = () => {
+    if (getEnrollment) void checkLatest().catch(() => {}).finally(() => { checkingLatest = false; });
+  };
   const run = () => {
     if (pending || !getEnrollment) return;
     startedAt = new Date().toISOString();
@@ -273,11 +280,12 @@ export async function startClassicBackupPanel({
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('X-Content-Type-Options', 'nosniff');
     response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
+    const setup = getSetup();
     const url = new URL(request.url, 'http://ingress');
     if (request.method === 'GET' && url.pathname === '/status') {
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
       response.end(JSON.stringify({
-        configured: Boolean(getEnrollment), schedule, available, checkingLatest, startedAt,
+        configured: Boolean(getEnrollment), setup, schedule, available, checkingLatest, startedAt,
         progress, updatedAt: state.updatedAt, bytes: state.bytes, error: state.error,
       }));
       return;
@@ -347,6 +355,10 @@ export async function startClassicBackupPanel({
 <body><main>
 <header class="page-heading"><div class="brand"><span class="brand-mark" aria-hidden="true">A</span><strong>AmyDex</strong></div>
 <h1>${product} backups</h1><p>Full Home Assistant backups with one latest copy per controller.</p></header>
+<section class="card" id="setup-card" aria-labelledby="setup-heading" ${setup ? '' : 'hidden'}>
+<h2 id="setup-heading">Controller setup</h2>
+<p id="setup-message" role="status">${escapeHtml(setup?.message ?? '')}</p>
+</section>
 <form method="post" action="./"><input type="hidden" name="csrf" value="${csrf}">
 <section class="card" aria-labelledby="activity-heading">
 <div class="card-heading"><div><h2 id="activity-heading">Backup activity</h2>
@@ -390,5 +402,15 @@ export async function startClassicBackupPanel({
     clearTimeout(first);
     clearInterval(repeat);
   });
+  let enrollmentTimer;
+  server.setEnrollment = enrollment => {
+    getEnrollment = enrollment;
+    refreshLatest();
+    clearTimeout(enrollmentTimer);
+    enrollmentTimer = setTimeout(automatic, 60_000);
+    enrollmentTimer.unref();
+  };
+  refreshLatest();
+  server.once('close', () => clearTimeout(enrollmentTimer));
   return server;
 }

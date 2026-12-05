@@ -4,6 +4,27 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { installClassicIntegration } from '../amydex_tunnel/install-classic.mjs';
+import { classicSetupOptions } from '../amydex_tunnel/start.mjs';
+import { requestHomeTunnel } from '../amydex_tunnel/home-assistant.mjs';
+
+test('a Classic setup code defaults to AI and daily backups, with explicit opt-outs', () => {
+  const classic = 'homzia-lite-classic';
+  assert.deepEqual(classicSetupOptions({}, classic), { installAi: true, dailyBackups: true });
+  assert.deepEqual(classicSetupOptions({ install_classic_ai: false, classic_backups: false }, classic),
+    { installAi: false, dailyBackups: false });
+  assert.deepEqual(classicSetupOptions({ install_classic_ai: true, classic_backups: true }, 'homzia-lite'),
+    { installAi: false, dailyBackups: false });
+});
+
+test('enrollment supplies the product before enabling Classic features', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({
+    hostname: 'sample-home-homzialiteclassic.example.com', tunnelId: 'a'.repeat(24),
+  }, { headers: { 'X-AmyDex-Product': 'homzia-lite' } }));
+  const code = 'adr_remote_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa.' + 'b'.repeat(43);
+  const route = await requestHomeTunnel('https://amy.example.com', code, false, 8123, 'Sample Home', 'c'.repeat(64));
+  assert.equal(route.productId, 'homzia-lite');
+  assert.deepEqual(classicSetupOptions({}, route.productId), { installAi: false, dailyBackups: false });
+});
 
 test('Classic setup preserves YAML, installs once and rolls back failed upgrades', async t => {
   const root = await mkdtemp(join(tmpdir(), 'classic-install-'));

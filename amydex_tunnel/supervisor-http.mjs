@@ -1,15 +1,22 @@
 const localProxy = '127.0.0.1';
 
-async function command(token, type, fields={}) {
-  const ws = new WebSocket('ws://supervisor/core/websocket');
+const unavailable = message => Object.assign(new Error(message), { code: 'core_unavailable' });
+
+async function socketCommand(path, token, type, fields) {
+  const ws = new WebSocket('ws://supervisor' + path);
   try {
     return await new Promise((resolve,reject)=>{
       const deadline = AbortSignal.timeout(10000);
-      deadline.addEventListener('abort',()=>reject(new Error('Home Assistant configuration API timed out.')),{once:true});
-      ws.addEventListener('error',()=>reject(new Error('Home Assistant configuration API is unavailable.')));
-      ws.addEventListener('close',()=>reject(new Error('Home Assistant disconnected from its configuration API.')));
+      deadline.addEventListener('abort',()=>reject(unavailable('Home Assistant configuration API timed out.')),{once:true});
+      ws.addEventListener('error',()=>reject(unavailable('Home Assistant configuration API is unavailable.')));
+      ws.addEventListener('close',()=>reject(unavailable('Home Assistant disconnected from its configuration API.')));
       ws.addEventListener('message',event=>{
-        const msg=JSON.parse(event.data);
+        let msg;
+        try { msg = JSON.parse(event.data); }
+        catch {
+          reject(unavailable('Home Assistant returned an invalid configuration API response.'));
+          return;
+        }
         if(msg.type==='auth_required')ws.send(JSON.stringify({type:'auth',access_token:token}));
         if(msg.type==='auth_ok')ws.send(JSON.stringify({id:1,type,...fields}));
         if(msg.type==='auth_invalid')reject(new Error('AmyDex Tunnel could not authenticate to Home Assistant.'));
@@ -24,17 +31,37 @@ async function command(token, type, fields={}) {
   }
 }
 
+let socketPath = '/core/websocket';
+
+async function command(token, type, fields = {}) {
+  try {
+    return await socketCommand(socketPath, token, type, fields);
+  } catch (error) {
+    if (type !== 'http/config' || error.code !== 'core_unavailable') throw error;
+    const alternate = socketPath === '/core/websocket' ? '/core/api/websocket' : '/core/websocket';
+    try {
+      const result = await socketCommand(alternate, token, type, fields);
+      socketPath = alternate;
+      return result;
+    } catch (fallback) {
+      if (fallback.code !== 'core_unavailable') socketPath = alternate;
+      throw fallback;
+    }
+  }
+}
+
 export async function readHomeName(token) {
   const result=await fetch('http://supervisor/core/api/config',{
     headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(10000),
   });
+  if (!result.ok) throw unavailable('Home Assistant is still starting or its API is unavailable.');
   const config=await result.json();
   const name=typeof config.location_name==='string'?config.location_name.trim():'';
-  if(!result.ok||!name)throw new Error('Set your home name in Home Assistant Settings → System → General, then start AmyDex Tunnel again.');
+  if (!name) throw new Error('Set your home name in Home Assistant Settings → System → General.');
   return name;
 }
 
-const proxyConfigured = config => config?.use_x_forwarded_for===true &&
+export const proxyConfigured = config => config?.use_x_forwarded_for===true &&
   config.trusted_proxies?.some(proxy=>proxy===localProxy||proxy===localProxy+'/32');
 
 export async function inspectHome(token) {
@@ -58,11 +85,12 @@ export async function inspectHome(token) {
 }
 
 export async function configureProxy(home,token) {
-  if(!home.modern||proxyConfigured(home.stable))return false;
-  if(home.pending&&!home.pending.error) {
-    if(proxyConfigured(home.pending))return true;
-    throw new Error('Finish the pending Home Assistant HTTP settings change, then start AmyDex Tunnel again.');
+  if (!home.modern) return false;
+  if (home.pending && !home.pending.error) {
+    if (proxyConfigured(home.pending)) return true;
+    throw new Error('Finish the pending Home Assistant HTTP settings change. AmyDex will retry automatically.');
   }
+  if (proxyConfigured(home.stable)) return false;
   const {created_at,error,error_message,...config}=home.config;
   await command(token,'http/config/configure',{config:{...config,use_x_forwarded_for:true,
     trusted_proxies:[...(config.trusted_proxies||[]),localProxy]}});
@@ -75,14 +103,14 @@ export async function confirmProxy(url,token) {
       const result=await fetch(url+'/auth/providers',{redirect:'error',signal:AbortSignal.timeout(3000)});
       if(result.ok&&Array.isArray(await result.json())){
         const current=await inspectHome(token);
-        if(proxyConfigured(current.stable))return;
+        if(proxyConfigured(current.stable))return true;
         if(proxyConfigured(current.pending)&&!current.pending.error){
           await command(token,'http/config/promote');
-          return;
+          return true;
         }
       }
     }catch{/* Wait for Core and the public HTTPS route to become available. */}
     await new Promise(resolve=>setTimeout(resolve,2500));
   }
-  console.error('The HTTPS route could not confirm the new Home Assistant proxy settings. Check the add-on log and Home Assistant HTTP settings.');
+  throw new Error('Waiting for the HTTPS route to confirm the Home Assistant proxy settings.');
 }

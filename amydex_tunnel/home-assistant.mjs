@@ -57,26 +57,40 @@ export function updateConfiguration(source, url, yamlProxy=true) {
   return document.toString({ lineWidth: 0 });
 }
 
-export async function supervisor(action, token) {
+export async function supervisor(action, token, fetcher = fetch) {
   if (!token) throw new Error('The add-on could not access Home Assistant Supervisor.');
-  const answer = await fetch(new URL('/core/' + action, 'http://supervisor'), {
+  const answer = await fetcher(new URL('/core/' + action, 'http://supervisor'), {
     method: 'POST', headers: { Authorization: 'Bearer ' + token },
     redirect: 'error', signal: AbortSignal.timeout(120000),
   });
   const result = await answer.json().catch(()=>null);
   if (!answer.ok || result?.result !== 'ok') {
-    throw new Error(action==='check'?'Home Assistant did not pass its configuration check.':'Home Assistant could not restart. Restart it from Settings to apply AmyDex.');
+    const invalid = action === 'check' && [400, 422].includes(answer.status) &&
+      /invalid config|configuration errors|error loading|testing configuration|failed config/i.test(result?.message || '');
+    if (invalid) {
+      // The raw validation output can include customer secrets and local paths.
+      throw Object.assign(new Error('Home Assistant rejected its configuration. See Settings → System → Logs for the validation details. AmyDex will retry automatically.'), {
+        code: 'configuration_invalid',
+      });
+    }
+    throw new Error(action === 'check'
+      ? 'Home Assistant Supervisor could not run the configuration check. AmyDex will retry automatically.'
+      : 'Home Assistant Supervisor could not restart Core. AmyDex will retry automatically.');
   }
 }
 
-export async function writeHomeConfiguration({ file, metadataFile, restartMarker, url, token, yamlProxy=true, deferRestart=false, callSupervisor = supervisor }) {
+export async function writeHomeConfiguration({
+  file, metadataFile, restartMarker, url, token, yamlProxy = true, deferRestart = false,
+  alreadyValidated = false, callSupervisor = supervisor,
+}) {
   const info = await lstat(file);
   if (!info.isFile()) throw new Error('AmyDex needs configuration.yaml to be a regular file.');
   const original = await readFile(file, 'utf8');
   const updated = updateConfiguration(original, url,yamlProxy);
   if (updated !== original) {
+    if (!alreadyValidated) await callSupervisor('check', token);
     const mode = info.mode & 0o777;
-    if (await readFile(file, 'utf8') !== original) throw new Error('Home Assistant configuration changed during setup. Restart the add-on to retry.');
+    if (await readFile(file, 'utf8') !== original) throw new Error('Home Assistant configuration changed during setup. AmyDex will retry automatically.');
     await savePrivate(restartMarker, url);
     await savePrivate(file, updated, mode);
     try {
@@ -119,5 +133,5 @@ export async function requestHomeTunnel(server, credential, replaceConnector, po
       !/^[a-z0-9][a-z0-9-]*-homzialiteclassic\.(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(result.hostname)) {
     throw new Error('AmyDex did not return a Homzia Lite Classic address.');
   }
-  return result;
+  return { ...result, productId: response.headers.get('x-amydex-product') || undefined };
 }

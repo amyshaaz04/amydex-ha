@@ -32,6 +32,7 @@ export async function installClassicIntegration({ configDir, source, check, rest
   const updated = parsed.has(domain) ? original : original.trimEnd() + '\n\n' + domain + ':\n';
   if (installed === version && updated === original) return false;
 
+  await check();
   await mkdir(components, { recursive: true });
   const stage = await mkdtemp(join(configDir, '.amydex-classic-'));
   const backup = join(stage, 'previous');
@@ -51,7 +52,7 @@ export async function installClassicIntegration({ configDir, source, check, rest
     const mode = info.mode & 0o777;
     if (updated !== original) {
       if (await readFile(configuration, 'utf8') !== original) {
-        throw new Error('Controller configuration changed during setup. Restart AmyDex Tunnel to retry.');
+        throw new Error('Controller configuration changed during setup. AmyDex will retry automatically.');
       }
       await savePrivate(configuration, updated, mode);
     }

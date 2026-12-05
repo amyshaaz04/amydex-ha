@@ -3,18 +3,43 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { configureConnector, readOptional, saveConnector, startConnector, validateConnector } from './connector-installer.mjs';
 import { requestHomeTunnel, savePrivate, supervisor, updateConfiguration, writeHomeConfiguration } from './home-assistant.mjs';
 import { amydexDiscovery, createAmyDexDiscovery } from './discovery.mjs';
 import { runManagedAgent } from './managed-agent.mjs';
-import { configureProxy, confirmProxy, inspectHome, readHomeName } from './supervisor-http.mjs';
+import { configureProxy, confirmProxy, inspectHome, proxyConfigured, readHomeName } from './supervisor-http.mjs';
 import { requestClassicAi, startClassicAiBroker } from './classic-ai.mjs';
 import { installClassicIntegration } from './install-classic.mjs';
 import { startClassicBackupPanel } from './classic-backup.mjs';
 
+async function readIngressPort(token) {
+  const response = await fetch('http://supervisor/addons/self/info', {
+    headers: { Authorization: 'Bearer ' + token },
+    redirect: 'error',
+    signal: AbortSignal.timeout(5_000),
+  });
+  const info = await response.json().catch(() => null);
+  const port = info?.data?.ingress_port;
+  if (!response.ok || !Number.isInteger(port) || port < 1 || port > 65535) {
+    throw new Error('Waiting for Supervisor to assign the AmyDex sidebar port.');
+  }
+  return port;
+}
+
 const fallbackServer = 'https://amydex.amyshaaz.com';
 export { configureConnector, startConnector };
+
+export function classicSetupOptions(options, productId) {
+  // Older AmyDex enrollments lack product metadata. The authenticated Classic
+  // API checks their product before installing AI or creating any backup.
+  const supported = !productId || productId === 'homzia-lite-classic';
+  return {
+    installAi: supported && options.install_classic_ai !== false,
+    dailyBackups: supported && options.classic_backups !== false,
+  };
+}
 
 async function controllerKey(file) {
   try {
@@ -28,17 +53,21 @@ async function controllerKey(file) {
 }
 
 export async function configureHomeTunnel({ options, identityFile, stateFile, homeConfig,
-  discover = () => amydexDiscovery.resolve(fallbackServer), inspect = inspectHome, applyProxy = configureProxy, readName = readHomeName }) {
+  discover = () => amydexDiscovery.resolve(fallbackServer), inspect = inspectHome,
+  applyProxy = configureProxy, readName = readHomeName, startAgent = async () => {} }) {
   const code = options.site_setup_code?.trim();
-  const home = await inspect(homeConfig.token);
-  const fingerprint = createHash('sha256').update((code || '')+'\n'+home.port).digest('hex');
+  const codeFingerprint = createHash('sha256').update(code || '').digest('hex');
   const saved = await readOptional(stateFile);
   const identity = await readOptional(identityFile);
+  if (identity && saved?.codeFingerprint === codeFingerprint) await startAgent(identity);
+  const home = await inspect(homeConfig.token);
+  const fingerprint = createHash('sha256').update((code || '') + '\n' + home.port).digest('hex');
   let url = saved?.url;
+  let productId = saved?.productId;
   if (!identity || !saved || fingerprint !== saved.fingerprint) {
     // Validate configuration before creating a public route.
     const source = await readFile(homeConfig.file, 'utf8');
-    updateConfiguration(source, 'https://preview.invalid',!home.modern);
+    updateConfiguration(source, 'https://preview.invalid', !home.modern);
     const server = await discover();
     const homeName = await readName(homeConfig.token);
     const key = await controllerKey(stateFile+'.controller-key');
@@ -51,107 +80,179 @@ export async function configureHomeTunnel({ options, identityFile, stateFile, ho
       await saveConnector(identityFile, route.connector);
     }
     url = 'https://' + route.hostname;
-    await savePrivate(stateFile, JSON.stringify({fingerprint,url}));
+    productId = route.productId;
   }
-  const proxyChange = home.modern&&!home.stable?.use_x_forwarded_for ||
-    home.modern&&!home.stable?.trusted_proxies?.some(proxy=>['127.0.0.1','127.0.0.1/32'].includes(proxy));
-  await writeHomeConfiguration({...homeConfig,url,yamlProxy:!home.modern,deferRestart:proxyChange});
-  const confirm = await applyProxy(home,homeConfig.token);
-  if(confirm)await rm(homeConfig.restartMarker,{force:true});
+  if (saved?.fingerprint !== fingerprint || saved?.codeFingerprint !== codeFingerprint || !identity) {
+    await savePrivate(stateFile, JSON.stringify({ fingerprint, codeFingerprint, url, productId }));
+  }
+  await startAgent(await readOptional(identityFile));
+  const pendingProxy = home.pending && !home.pending.error;
+  if (pendingProxy && !proxyConfigured(home.pending)) {
+    throw new Error('Finish the pending Home Assistant HTTP settings change. AmyDex will retry automatically.');
+  }
+  const proxyChange = home.modern && !proxyConfigured(home.stable);
+  if (proxyChange && !pendingProxy) await (homeConfig.callSupervisor ?? supervisor)('check', homeConfig.token);
+  await writeHomeConfiguration({
+    ...homeConfig, url, yamlProxy: !home.modern, deferRestart: proxyChange || Boolean(pendingProxy),
+    alreadyValidated: proxyChange && !pendingProxy,
+  });
+  const confirm = await applyProxy(home, homeConfig.token);
   console.log('AmyDex remote address: ' + url);
-  return confirm ? url : undefined;
+  return { pendingConfirmation: confirm ? url : undefined, productId };
+}
+
+export async function retrySetup(task, onRetry, wait = sleep) {
+  let delay = 15_000;
+  let lastMessage;
+  for (;;) {
+    try {
+      return await task();
+    } catch (error) {
+      const blocked = ['configuration_invalid', 'site_unavailable', 'unsafe_configuration'].includes(error.code);
+      const message = error.name === 'TimeoutError' || error.name === 'AbortError'
+        ? 'Setup request timed out. AmyDex will retry automatically.'
+        : error.message;
+      onRetry({ message, state: blocked ? 'blocked' : 'retrying' }, message !== lastMessage);
+      lastMessage = message;
+      await wait(blocked ? Math.max(300_000, delay) : delay);
+      delay = Math.min(delay * 2, 300_000);
+    }
+  }
 }
 
 async function start() {
   process.umask(0o077);
+  const identityFile = '/data/amydex-connector.json';
+  const stateFile = '/data/amydex-home.json';
+  const configDir = '/homeassistant';
+  const homeConfig = {
+    file: join(configDir, 'configuration.yaml'),
+    metadataFile: join(configDir, 'amydex-remote-access.json'),
+    restartMarker: '/data/amydex-restart-pending',
+    token: process.env.SUPERVISOR_TOKEN,
+  };
+  const frpc = '/usr/local/bin/frpc';
+  let optionsError;
+  const options = await readOptional('/data/options.json').catch(error => { optionsError = error; }) || {};
+  const code = typeof options.site_setup_code === 'string' ? options.site_setup_code.trim() : '';
+  const legacyPairing = /^[a-f0-9]{32}$/.test(code);
+  let setup = { state: 'starting', message: 'Connecting AmyDex to Home Assistant…' };
+  const reportRetry = (status, changed) => {
+    setup = status;
+    if (changed) console.warn('AmyDex setup: ' + status.message);
+  };
+  const panel = await retrySetup(async () => startClassicBackupPanel({
+    enabled: options.classic_backups !== false,
+    getSetup: () => setup,
+    token: homeConfig.token,
+    stateFile: '/data/classic-backup-status.json',
+    port: await readIngressPort(homeConfig.token),
+  }), reportRetry);
+  if (optionsError) {
+    setup = { state: 'blocked', message: 'AmyDex could not read its options. Check the setup code in AmyDex Configuration.' };
+    console.warn(setup.message);
+    return;
+  }
+
   const runtimeDir = await mkdtemp(join(tmpdir(), 'amydex-tunnel-'));
   process.once('exit', () => rmSync(runtimeDir, { recursive: true, force: true }));
-  const identityFile = '/data/amydex-connector.json';
-  const options = await readOptional('/data/options.json') || {};
-  const stateFile = '/data/amydex-home.json';
-  const code = options.site_setup_code?.trim() || '';
-  const legacyPairing = /^[a-f0-9]{32}$/.test(code);
-  let pendingConfirmation;
-  let connector;
-  let getBackupEnrollment;
-  let managedDirectory;
-  if (code && !legacyPairing) {
-    const cache = '/data/amydex-discovery.txt';
-    managedDirectory = createAmyDexDiscovery({
-      storage: {
-        getItem: () => readFile(cache, 'utf8').catch(() => undefined),
-        setItem: (_, value) => savePrivate(cache, value),
-      },
-    });
-    const directory = managedDirectory;
-    pendingConfirmation = await configureHomeTunnel({
-      options, identityFile, stateFile,
-      discover: () => directory.resolve(fallbackServer),
-      homeConfig: {file:'/homeassistant/configuration.yaml',metadataFile:'/homeassistant/amydex-remote-access.json',
-        restartMarker:'/data/amydex-restart-pending',token:process.env.SUPERVISOR_TOKEN},
-    });
-    const enrollmentAt = async (waitForRefresh = true) => ({
-      origin: await directory.resolve(fallbackServer, { waitForRefresh }),
-      code,
-      controllerKey: await readFile(stateFile + '.controller-key', 'utf8'),
-    });
-    getBackupEnrollment = enrollmentAt;
-    try {
-      const broker = await startClassicAiBroker({
-        socket: '/homeassistant/.storage/amydex-classic-ai/broker.sock',
-        getEnrollment: () => enrollmentAt(false),
-      });
-      broker.unref();
-      if (options.install_classic_ai === true) {
-        void enrollmentAt().then(requestClassicAi).then(async response => {
-          await response.body?.cancel();
-          if (!response.ok) {
-            throw new Error('This setup requires an active Homzia Lite Classic site enrollment.');
-          }
-          return installClassicIntegration({
-            configDir: '/homeassistant',
-            source: '/app/homzia_classic_ai',
-            check: () => supervisor('check', process.env.SUPERVISOR_TOKEN),
-            restart: () => supervisor('restart', process.env.SUPERVISOR_TOKEN),
-          });
-        }).then(installed => {
-          if (installed) console.log('Homzia Lite Classic integration installed.');
-        }).catch(error => console.warn('Classic AI setup: ' + error.message));
+  if (!code || legacyPairing) {
+    await retrySetup(async () => {
+      const saved = await readOptional(stateFile);
+      if (!code && (saved || !(await readOptional('/config/connector.json') || await readOptional(identityFile)))) {
+        setup = { state: 'waiting', message: 'Enter your site setup code in AmyDex Configuration.' };
+        return;
       }
-    } catch {
-      // Remote access stays available independently of Classic AI.
-      console.warn('Could not start the local Classic AI broker.');
-    }
-  } else if (!code && await readOptional(stateFile)) {
-    console.log('AmyDex remote access is off. Enter the site setup code to reconnect.');
+      const connector = await configureConnector({ inbox: '/config/connector.json', identityFile,
+        options: legacyPairing ? { ...options, pairing_code: code } : options });
+      await startConnector(connector, { identityFile, runtimeDir, frpc });
+      panel.unref();
+      setup = { state: 'ready', message: 'AmyDex connector started.' };
+    }, reportRetry);
     return;
-  } else {
-    connector = await configureConnector({inbox:'/config/connector.json',identityFile,
-      options:legacyPairing?{...options,pairing_code:code}:options,runtimeDir});
   }
-  try {
-    const panel = await startClassicBackupPanel({
-      enabled: options.classic_backups === true,
-      getEnrollment: getBackupEnrollment,
-      token: process.env.SUPERVISOR_TOKEN,
-      stateFile: '/data/classic-backup-status.json',
+
+  const cache = '/data/amydex-discovery.txt';
+  const directory = createAmyDexDiscovery({
+    storage: {
+      getItem: () => readFile(cache, 'utf8').catch(() => undefined),
+      setItem: (_, value) => savePrivate(cache, value),
+    },
+  });
+  let agent;
+  let agentKey;
+  const stop = async () => {
+    panel.close();
+    try { await agent?.stop(); }
+    finally { process.exit(0); }
+  };
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  const startAgent = async bundle => {
+    const connector = validateConnector(bundle);
+    const key = connector.tunnelId + connector.token;
+    if (agentKey === key) return;
+    if (agent) await agent.stop();
+    agentKey = undefined;
+    agent = await runManagedAgent({
+      bundleFile: identityFile, stateDir: runtimeDir, frpc, handleSignals: false,
+      resolveOrigin: () => directory.resolve(connector.serverUrl),
     });
-    panel.unref();
-  } catch (error) {
-    console.warn('Could not open the AmyDex backup panel: ' + error.message);
-  }
-  const frpc = '/usr/local/bin/frpc';
-  const savedConnector = connector || await readOptional(identityFile);
-  if (managedDirectory) {
-    const { serverUrl } = validateConnector(savedConnector);
-    await runManagedAgent({
-      bundleFile: identityFile, stateDir: runtimeDir, frpc,
-      resolveOrigin: () => managedDirectory.resolve(serverUrl),
+    agentKey = key;
+  };
+
+  const { productId } = await retrySetup(async () => {
+    const home = await configureHomeTunnel({
+      options, identityFile, stateFile, homeConfig, startAgent,
+      discover: () => directory.resolve(fallbackServer),
     });
-  } else {
-    await startConnector(savedConnector, { identityFile, runtimeDir, frpc });
-  }
-  if(pendingConfirmation)await confirmProxy(pendingConfirmation,process.env.SUPERVISOR_TOKEN);
+    if (home.pendingConfirmation) {
+      setup = { state: 'starting', message: 'Checking the public HTTPS route after applying proxy settings…' };
+      await confirmProxy(home.pendingConfirmation, homeConfig.token);
+      await rm(homeConfig.restartMarker, { force: true });
+    }
+    return home;
+  }, reportRetry);
+
+  const readyMessage = 'AmyDex remote access is configured.';
+  setup = { state: 'ready', message: readyMessage };
+  if (productId && productId !== 'homzia-lite-classic') return;
+  const enrollmentAt = async (waitForRefresh = true) => ({
+    origin: await directory.resolve(fallbackServer, { waitForRefresh }),
+    code,
+    controllerKey: await readFile(stateFile + '.controller-key', 'utf8'),
+  });
+  const features = classicSetupOptions(options, productId);
+  panel.setEnrollment(enrollmentAt);
+
+  let broker;
+  await retrySetup(async () => {
+    broker ??= await startClassicAiBroker({
+      socket: join(configDir, '.storage/amydex-classic-ai/broker.sock'),
+      getEnrollment: () => enrollmentAt(false),
+    });
+    broker.unref();
+    if (!features.installAi) return;
+    const response = await requestClassicAi(await enrollmentAt());
+    await response.body?.cancel();
+    if (!response.ok) {
+      if (response.status === 401 || response.status === 404 || response.status === 403) {
+        throw Object.assign(new Error('Waiting for this site to be authorized for Classic AI.'), { code: 'site_unavailable' });
+      }
+      throw new Error('The AmyDex Classic AI service is unavailable.');
+    }
+    const installed = await installClassicIntegration({
+      configDir,
+      source: '/app/homzia_classic_ai',
+      check: () => supervisor('check', homeConfig.token),
+      restart: () => supervisor('restart', homeConfig.token),
+    });
+    if (installed) console.log('Homzia Lite Classic integration installed.');
+    setup = { state: 'ready', message: readyMessage + ' Classic AI setup is complete.' };
+  }, (status, changed) => {
+    setup = { ...status, message: readyMessage + ' Classic AI: ' + status.message };
+    if (changed) console.warn(setup.message);
+  });
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
