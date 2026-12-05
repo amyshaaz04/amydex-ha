@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.6
+
+- Uses the AmyDex name in connector logs and status messages.
+
 ## 1.4.5
 
 - Automatically configures the loopback reverse proxy on Home Assistant versions with either UI-managed HTTP settings or legacy YAML. Keeps existing trusted proxies.

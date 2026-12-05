@@ -13,12 +13,12 @@ function validManagedOrigin(value){
 }
 export function localConfig(config,caPath,port,password){
  const pinned=config.replace(/^transport\.tls\.trustedCaFile = .*$/m,'transport.tls.trustedCaFile = '+JSON.stringify(caPath));
- return `webServer.addr = "127.0.0.1"\nwebServer.port = ${port}\nwebServer.user = "remotedex"\nwebServer.password = ${JSON.stringify(password)}\n`+pinned;
+ return `webServer.addr = "127.0.0.1"\nwebServer.port = ${port}\nwebServer.user = "amydex"\nwebServer.password = ${JSON.stringify(password)}\n`+pinned;
 }
 export async function runManagedAgent({bundleFile,frpc,stateDir,resolveOrigin,interval=10000,fetcher=fetch,handleSignals=true}){
  process.umask(0o077);
  const bundle=JSON.parse(readFileSync(bundleFile,'utf8'));
- if(bundle.version!==2||!/^[a-f0-9]{24}$/.test(bundle.tunnelId)||!/^[a-f0-9]{64}$/.test(bundle.token))throw Error('Invalid RemoteDex connector file');
+ if(bundle.version!==2||!/^[a-f0-9]{24}$/.test(bundle.tunnelId)||!/^[a-f0-9]{64}$/.test(bundle.token))throw Error('Invalid AmyDex connector file');
  mkdirSync(stateDir,{recursive:true,mode:0o700});
  const configFile=path.join(stateDir,'frpc.toml'),caFile=path.join(stateDir,'ca.crt'),password=randomBytes(24).toString('hex');
  const port=await new Promise((resolve,reject)=>{const server=createServer();server.on('error',reject);server.listen(0,'127.0.0.1',()=>{const p=server.address().port;server.close(()=>resolve(p));});});
@@ -82,7 +82,7 @@ export async function runManagedAgent({bundleFile,frpc,stateDir,resolveOrigin,in
   denialLogged=false;
   failures=0;
  };
- const loop=async()=>{if(stopped)return;try{await synchronize();}catch{failures++;if(failures===1||failures%12===0)console.error('Cannot synchronize with RemoteDex; retrying.');if(existsSync(configFile))start();}if(!stopped)timer=setTimeout(loop,interval);};
+ const loop=async()=>{if(stopped)return;try{await synchronize();}catch{failures++;if(failures===1||failures%12===0)console.error('Cannot synchronize with AmyDex; retrying.');if(existsSync(configFile))start();}if(!stopped)timer=setTimeout(loop,interval);};
  const stop=async()=>{if(stopped)return;stopped=true;clearTimeout(timer);
   process.removeListener('SIGTERM',stop);process.removeListener('SIGINT',stop);
   await stopChild();for(const bridge of bridges.values())bridge.close();bridges.clear();
