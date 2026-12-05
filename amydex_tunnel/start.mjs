@@ -6,7 +6,8 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { configureConnector, readOptional, saveConnector, startConnector, validateConnector } from './connector-installer.mjs';
 import { requestHomeTunnel, savePrivate, supervisor, updateConfiguration, writeHomeConfiguration } from './home-assistant.mjs';
-import { amydexDiscovery } from './discovery.mjs';
+import { amydexDiscovery, createAmyDexDiscovery } from './discovery.mjs';
+import { runManagedAgent } from './managed-agent.mjs';
 import { configureProxy, confirmProxy, inspectHome, readHomeName } from './supervisor-http.mjs';
 import { requestClassicAi, startClassicAiBroker } from './classic-ai.mjs';
 import { installClassicIntegration } from './install-classic.mjs';
@@ -73,30 +74,36 @@ async function start() {
   let pendingConfirmation;
   let connector;
   let getBackupEnrollment;
+  let managedDirectory;
   if (code && !legacyPairing) {
+    const cache = '/data/amydex-discovery.txt';
+    managedDirectory = createAmyDexDiscovery({
+      storage: {
+        getItem: () => readFile(cache, 'utf8').catch(() => undefined),
+        setItem: (_, value) => savePrivate(cache, value),
+      },
+    });
+    const directory = managedDirectory;
     pendingConfirmation = await configureHomeTunnel({
       options, identityFile, stateFile,
+      discover: () => directory.resolve(fallbackServer),
       homeConfig: {file:'/homeassistant/configuration.yaml',metadataFile:'/homeassistant/amydex-remote-access.json',
         restartMarker:'/data/amydex-restart-pending',token:process.env.SUPERVISOR_TOKEN},
     });
-    getBackupEnrollment = async () => ({
-      origin: await amydexDiscovery.resolve(fallbackServer),
+    const enrollmentAt = async (waitForRefresh = true) => ({
+      origin: await directory.resolve(fallbackServer, { waitForRefresh }),
       code,
       controllerKey: await readFile(stateFile + '.controller-key', 'utf8'),
     });
+    getBackupEnrollment = enrollmentAt;
     try {
-      const enrollment = {
-        origin: await amydexDiscovery.resolve(fallbackServer),
-        code,
-        controllerKey: await readFile(stateFile + '.controller-key', 'utf8'),
-      };
       const broker = await startClassicAiBroker({
         socket: '/homeassistant/.storage/amydex-classic-ai/broker.sock',
-        ...enrollment,
+        getEnrollment: () => enrollmentAt(false),
       });
       broker.unref();
       if (options.install_classic_ai === true) {
-        void requestClassicAi(enrollment).then(async response => {
+        void enrollmentAt().then(requestClassicAi).then(async response => {
           await response.body?.cancel();
           if (!response.ok) {
             throw new Error('This setup requires an active Homzia Lite Classic site enrollment.');
@@ -133,7 +140,17 @@ async function start() {
   } catch (error) {
     console.warn('Could not open the AmyDex backup panel: ' + error.message);
   }
-  await startConnector(connector || await readOptional(identityFile), {identityFile, runtimeDir, frpc:'/usr/local/bin/frpc'});
+  const frpc = '/usr/local/bin/frpc';
+  const savedConnector = connector || await readOptional(identityFile);
+  if (managedDirectory) {
+    const { serverUrl } = validateConnector(savedConnector);
+    await runManagedAgent({
+      bundleFile: identityFile, stateDir: runtimeDir, frpc,
+      resolveOrigin: () => managedDirectory.resolve(serverUrl),
+    });
+  } else {
+    await startConnector(savedConnector, { identityFile, runtimeDir, frpc });
+  }
   if(pendingConfirmation)await confirmProxy(pendingConfirmation,process.env.SUPERVISOR_TOKEN);
 }
 

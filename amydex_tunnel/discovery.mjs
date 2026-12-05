@@ -71,7 +71,7 @@ export function createAmyDexDiscovery({key = productionKey, fetcher = (...args) 
   async function readCache() {
     try {
       const cache = storage ?? (key === productionKey ? globalThis.localStorage : undefined);
-      await accept(cache?.getItem(storageKey));
+      await accept(await cache?.getItem(storageKey));
       return cache;
     } catch {
       return undefined;
@@ -85,19 +85,19 @@ export function createAmyDexDiscovery({key = productionKey, fetcher = (...args) 
         signal: AbortSignal.timeout(4000)});
       const token = await readDocument(response);
       await readCache();
-      if (await accept(token)) cache?.setItem(storageKey, token);
+      if (await accept(token)) await cache?.setItem(storageKey, token);
     } catch {
       // Continue with the last verified address, or the configured fallback.
     }
   }
 
   return {
-    async resolve(fallback) {
+    async resolve(fallback, { waitForRefresh = true } = {}) {
       if (!pending && clock() >= refreshAfter) {
         refreshAfter = clock() + 30_000;
         pending = refresh().finally(() => { pending = undefined; });
       }
-      await pending;
+      if (waitForRefresh) await pending;
       return current?.origin ?? fallback;
     },
   };
