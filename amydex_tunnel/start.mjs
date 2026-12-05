@@ -90,7 +90,7 @@ export async function configureHomeTunnel({ options, identityFile, stateFile, ho
   if (pendingProxy && !proxyConfigured(home.pending)) {
     throw new Error('Finish the pending Home Assistant HTTP settings change. AmyDex will retry automatically.');
   }
-  const proxyChange = home.modern && !proxyConfigured(home.stable);
+  const proxyChange = home.modern && !proxyConfigured(home.config);
   if (proxyChange && !pendingProxy) await (homeConfig.callSupervisor ?? supervisor)('check', homeConfig.token);
   await writeHomeConfiguration({
     ...homeConfig, url, yamlProxy: !home.modern, deferRestart: proxyChange || Boolean(pendingProxy),

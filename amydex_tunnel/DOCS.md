@@ -13,9 +13,15 @@
 3. If Home Assistant prompts to start or restart AmyDex after installation, let it do so. Keep **Start on boot** enabled. Once AmyDex is running, it sets up the controller and retries automatically.
 4. Open **AmyDex** in the sidebar for setup and backup status. Find the new address in **Logs**. For example, Oak House becomes `https://oak-house-homzialiteclassic.example.com` when the product uses `example.com`. Test that address from mobile data and sign in with your usual Home Assistant account.
 
-AmyDex creates the tunnel and DNS record, keeping the same address when the add-on restarts. The add-on reads your home name from **Settings → System → General** and uses it as the tunnel name and in the DNS address. The add-on writes `/config/amydex-remote-access.json` in Home Assistant’s configuration folder, sets the external URL and configures the loopback proxy using the HTTP settings supported by your Home Assistant version, validates the change, and restarts Home Assistant if needed. It preserves the internal URL and existing trusted proxies. Connector credentials are kept in private add-on storage.
+AmyDex creates the tunnel and DNS record, keeping the same address when the add-on restarts. The add-on reads your home name from **Settings → System → General** and uses it as the tunnel name and in the DNS address. The add-on writes `/config/amydex-remote-access.json` in Home Assistant’s configuration folder, sets the external URL and automatically enables forwarded headers for the loopback proxy `127.0.0.1/32`. On newer versions AmyDex uses Home Assistant's HTTP configuration API. Where the API command is unavailable on older versions, AmyDex configures the `http:` section in `configuration.yaml`, validates the change, and restarts Home Assistant if needed. It preserves the internal URL and existing trusted proxies. Connector credentials are kept in private add-on storage.
 
 If you already have a remote connection, keep it running while you test the new address. Home Assistant’s local listener must use HTTP. The AmyDex public address uses HTTPS. If a setting the add-on needs to edit is managed by a YAML include or custom tag, the add-on preserves those files and shows the conflict in the AmyDex sidebar. If the configuration check fails, AmyDex skips the change or rolls back its own edit and retries without restarting Home Assistant.
+
+## Updating AmyDex
+
+Update from Home Assistant's local address or use your usual independent remote connection. When the update runs over AmyDex itself, replacing the app briefly interrupts the tunnel. If Home Assistant shows **The update could not be started: [object Object]**, reopen the AmyDex Info page after it reconnects and check **Current version** before retrying.
+
+If **Supervisor is not ready** appears, wait for Home Assistant to finish starting, updating, backing up, or restoring, then try again. If the message persists, check **Settings → System → Logs → Supervisor** for the reason the update is blocked.
 
 ## Stop or revoke access
 

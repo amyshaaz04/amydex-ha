@@ -4,6 +4,7 @@ import { get } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 import { startClassicAiBroker } from '../amydex_tunnel/classic-ai.mjs';
 
@@ -26,8 +27,8 @@ test('the private broker follows the site switch without retaining keys', async 
       return Response.json({ credentials: enabled ? [{ provider: 'gemini', key: 'test-key' }] : [] });
     },
   });
-  const read = () => new Promise((resolve, reject) => {
-    get({ socketPath: socket, path: '/credentials' }, response => {
+  const read = (path = '/credentials') => new Promise((resolve, reject) => {
+    get({ socketPath: socket, path }, response => {
       let body = '';
       response.setEncoding('utf8');
       response.on('data', part => { body += part; });
@@ -37,8 +38,10 @@ test('the private broker follows the site switch without retaining keys', async 
   });
   try {
     assert.deepEqual(await read(), { credentials: [{ provider: 'gemini', key: 'test-key' }] });
+    assert.deepEqual(await read('/status'), { enabled: true });
     enabled = false;
     assert.deepEqual(await read(), { credentials: [] });
+    assert.deepEqual(await read('/status'), { enabled: false });
     enabled = true;
     origin = 'https://workspace-new.example.org';
     assert.deepEqual(await read(), { credentials: [{ provider: 'gemini', key: 'test-key' }] });
@@ -47,4 +50,36 @@ test('the private broker follows the site switch without retaining keys', async 
     await new Promise(resolve => server.close(resolve));
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+test('the availability probe returns while a slower policy request is still pending', async t => {
+  const directory = await mkdtemp(join(tmpdir(), 'amydex-ai-slow-'));
+  const socket = join(directory, 'private', 'broker.sock');
+  let requested = 0;
+  const server = await startClassicAiBroker({
+    socket,
+    getEnrollment: async () => ({
+      origin: 'https://amydex.example.com', code: 'test-enrollment', controllerKey: 'test-controller-key',
+    }),
+    fetcher: async (_url, { signal }) => {
+      requested++;
+      await sleep(2100, undefined, { signal });
+      return Response.json({ credentials: [{ provider: 'gemini', key: 'test-key' }] });
+    },
+  });
+  t.after(async () => {
+    await new Promise(resolve => server.close(resolve));
+    await rm(directory, { recursive: true, force: true });
+  });
+  const read = path => new Promise((resolve, reject) => {
+    get({ socketPath: socket, path }, async response => {
+      try { resolve(JSON.parse(Buffer.concat(await Array.fromAsync(response)).toString())); }
+      catch (error) { reject(error); }
+    }).on('error', reject);
+  });
+  assert.deepEqual(await read('/status'), { enabled: false });
+  assert.equal(requested, 1);
+  assert.deepEqual(await read('/credentials'), { credentials: [{ provider: 'gemini', key: 'test-key' }] });
+  assert.equal(requested, 1);
+  assert.deepEqual(await read('/status'), { enabled: true });
 });

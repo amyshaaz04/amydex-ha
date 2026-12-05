@@ -1,4 +1,4 @@
-const localProxy = '127.0.0.1';
+import { isLoopbackProxy, loopbackProxy } from './home-assistant.mjs';
 
 const unavailable = message => Object.assign(new Error(message), { code: 'core_unavailable' });
 
@@ -62,7 +62,7 @@ export async function readHomeName(token) {
 }
 
 export const proxyConfigured = config => config?.use_x_forwarded_for===true &&
-  config.trusted_proxies?.some(proxy=>proxy===localProxy||proxy===localProxy+'/32');
+  config.trusted_proxies?.some(isLoopbackProxy);
 
 export async function inspectHome(token) {
   if(!token)throw new Error('Home Assistant Supervisor credentials are unavailable.');
@@ -78,10 +78,14 @@ export async function inspectHome(token) {
     if(data.ssl)throw new Error('The local Home Assistant listener must use HTTP.');
     return {port:data.port,modern:false};
   }
-  const config=state.active_config_type==='pending'?state.pending:state.stable;
+  const active = state.active_config_type;
+  const config = active === 'pending' ? state.pending : active === 'default' ? state.default : state.stable;
   if(!Number.isInteger(config?.server_port))throw new Error('Could not detect the Home Assistant HTTP port.');
   if(config.ssl_certificate||config.ssl_key)throw new Error('The local Home Assistant listener must use HTTP.');
-  return {port:config.server_port,modern:true,config,pending:state.pending,stable:state.stable};
+  return {
+    port: config.server_port, modern: true, config, active,
+    pending: state.pending, stable: state.stable,
+  };
 }
 
 export async function configureProxy(home,token) {
@@ -90,10 +94,15 @@ export async function configureProxy(home,token) {
     if (proxyConfigured(home.pending)) return true;
     throw new Error('Finish the pending Home Assistant HTTP settings change. AmyDex will retry automatically.');
   }
-  if (proxyConfigured(home.stable)) return false;
+  if (proxyConfigured(home.config)) return false;
   const {created_at,error,error_message,...config}=home.config;
-  await command(token,'http/config/configure',{config:{...config,use_x_forwarded_for:true,
-    trusted_proxies:[...(config.trusted_proxies||[]),localProxy]}});
+  const trusted = config.trusted_proxies ?? [];
+  await command(token, 'http/config/configure', {
+    config: {
+      ...config, use_x_forwarded_for: true,
+      trusted_proxies: trusted.some(isLoopbackProxy) ? trusted : [...trusted, loopbackProxy],
+    },
+  });
   return true;
 }
 
@@ -101,10 +110,11 @@ export async function confirmProxy(url,token) {
   for(let attempt=0;attempt<40;attempt++){
     try {
       const result=await fetch(url+'/auth/providers',{redirect:'error',signal:AbortSignal.timeout(3000)});
-      if(result.ok&&Array.isArray(await result.json())){
+      const login = result.ok ? await result.json() : null;
+      if (Array.isArray(login) || Array.isArray(login?.providers)) {
         const current=await inspectHome(token);
-        if(proxyConfigured(current.stable))return true;
-        if(proxyConfigured(current.pending)&&!current.pending.error){
+        if (current.active !== 'pending' && proxyConfigured(current.config)) return true;
+        if (current.active === 'pending' && proxyConfigured(current.pending) && !current.pending.error) {
           await command(token,'http/config/promote');
           return true;
         }

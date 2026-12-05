@@ -1,0 +1,14 @@
+# Changelog
+
+## 1.4.5
+
+- Automatically configures the loopback reverse proxy on Home Assistant versions with either UI-managed HTTP settings or legacy YAML. Keeps existing trusted proxies.
+- Confirms the new HTTP configuration after it becomes active, using the login response supported by each Home Assistant version.
+- Improves update troubleshooting and startup messages when Supervisor is temporarily unavailable.
+- Allows Classic AI more time to retrieve the AmyDex provider. The app can check site availability without waiting for the provider request.
+
+## 1.4.4
+
+- Opens the AmyDex sidebar before controller setup finishes.
+- Retries setup when Home Assistant is starting or rejects a configuration change.
+- Enables Classic AI and daily backups by default on Classic site enrollments.

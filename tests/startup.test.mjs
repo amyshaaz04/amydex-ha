@@ -7,7 +7,7 @@ import { test } from 'node:test';
 import { startClassicBackupPanel } from '../amydex_tunnel/classic-backup.mjs';
 import { supervisor, writeHomeConfiguration } from '../amydex_tunnel/home-assistant.mjs';
 import { configureHomeTunnel, retrySetup } from '../amydex_tunnel/start.mjs';
-import { configureProxy, inspectHome } from '../amydex_tunnel/supervisor-http.mjs';
+import { configureProxy, confirmProxy, inspectHome } from '../amydex_tunnel/supervisor-http.mjs';
 
 test('the sidebar remains available while Core starts and while its configuration is blocked', async t => {
   let status = { state: 'starting', message: 'Starting' };
@@ -43,7 +43,9 @@ test('Supervisor distinguishes invalid configuration from a blocked check and wi
   await assert.rejects(supervisor('check', 'token', reply(400, 'Invalid config for example: secret-value')),
     error => error.code === 'configuration_invalid' && !error.message.includes('secret-value'));
   await assert.rejects(supervisor('check', 'token', reply(503, 'Core starting')),
-    error => !error.code && /could not run/.test(error.message));
+    error => error.code === 'supervisor_unavailable' && /will retry/.test(error.message));
+  await assert.rejects(supervisor('restart', 'token', reply(400, 'System is not ready with state: setup')),
+    { code: 'supervisor_unavailable' });
 });
 
 test('checks before staging, rolls back a rejected edit, and only restarts after both checks pass', async t => {
@@ -74,6 +76,10 @@ test('checks before staging, rolls back a rejected edit, and only restarts after
   await writeHomeConfiguration({ ...options, callSupervisor: async action => actions.push(action) });
   assert.deepEqual(actions, ['check', 'check', 'restart']);
   assert.match(await readFile(file, 'utf8'), /172\.30\.33\.0\/24/);
+  assert.match(await readFile(file, 'utf8'), /127\.0\.0\.1\/32/);
+  actions.length = 0;
+  await writeHomeConfiguration({ ...options, callSupervisor: async action => actions.push(action) });
+  assert.deepEqual(actions, []);
 });
 
 test('an enrolled connector can start before the Core configuration API recovers', async t => {
@@ -101,7 +107,9 @@ test('an enrolled connector can start before the Core configuration API recovers
 test('Core HTTP configuration distinguishes an older API from an outage and uses the working websocket path', async t => {
   let stage = 'outage';
   const paths = [];
-  const stable = { use_x_forwarded_for: false, server_port: 8123, trusted_proxies: [] };
+  const stable = { use_x_forwarded_for: false, server_port: 8123, trusted_proxies: ['172.30.33.0/24'] };
+  const configurations = [];
+  const promotions = [];
   class TestSocket extends EventTarget {
     constructor(url) {
       super();
@@ -121,9 +129,16 @@ test('Core HTTP configuration distinguishes an older API from an outage and uses
       else if (stage === 'legacy') this.receive({
         id: message.id, type: 'result', success: false, error: { code: 'unknown_command' },
       });
-      else this.receive({
-        id: message.id, type: 'result', success: true, result: { stable, active_config_type: 'stable' },
-      });
+      else {
+        if (message.type === 'http/config/configure') configurations.push(message.config);
+        if (message.type === 'http/config/promote') promotions.push(message.type);
+        const pending = stage === 'trial' ? configurations[0] : null;
+        this.receive({
+          id: message.id, type: 'result', success: true,
+          result: { stable, pending, default: { ...stable, server_port: 80 },
+            active_config_type: pending ? 'pending' : stage === 'default' ? 'default' : 'stable' },
+        });
+      }
     }
     close() {}
   }
@@ -131,7 +146,9 @@ test('Core HTTP configuration distinguishes an older API from an outage and uses
   globalThis.WebSocket = TestSocket;
   t.after(() => { globalThis.WebSocket = previous; });
   let infoCalls = 0;
-  t.mock.method(globalThis, 'fetch', async () => {
+  let login = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (new URL(url).pathname === '/auth/providers') return Response.json(login);
     infoCalls++;
     return Response.json({ data: { port: 8124, ssl: false } });
   });
@@ -145,4 +162,18 @@ test('Core HTTP configuration distinguishes an older API from an outage and uses
   assert.equal(home.modern, true);
   assert.equal(await configureProxy(home, 'token'), true);
   assert.deepEqual(paths.slice(-2), ['/core/api/websocket', '/core/api/websocket']);
+  assert.deepEqual(configurations[0], {
+    ...stable, use_x_forwarded_for: true, trusted_proxies: ['172.30.33.0/24', '127.0.0.1/32'],
+  });
+  stable.trusted_proxies.push('127.0.0.1');
+  stage = 'default';
+  const defaults = await inspectHome('token');
+  assert.equal(defaults.port, 80);
+  assert.equal(await configureProxy(defaults, 'token'), true);
+  assert.deepEqual(configurations[1].trusted_proxies, ['172.30.33.0/24', '127.0.0.1']);
+  stage = 'trial';
+  assert.equal(await confirmProxy('https://fixture.example.com', 'token'), true);
+  login = { providers: [{ type: 'homeassistant' }], preselect_remember_me: true };
+  assert.equal(await confirmProxy('https://fixture.example.com', 'token'), true);
+  assert.equal(promotions.length, 2);
 });

@@ -4,6 +4,9 @@ import { dirname, join } from 'node:path';
 import { isAlias, isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import { httpsOrigin } from './connector-installer.mjs';
 
+export const loopbackProxy = '127.0.0.1/32';
+export const isLoopbackProxy = value => value === loopbackProxy || value === '127.0.0.1';
+
 export async function savePrivate(file, value, mode = 0o600) {
   const pending = join(dirname(file), '.amydex-' + randomUUID());
   try {
@@ -46,11 +49,11 @@ export function updateConfiguration(source, url, yamlProxy=true) {
   if ((proxy && (!isSeq(proxy) || proxy.tag || proxy.anchor)) || [forwarded, external].some(node=>node&&(isAlias(node)||!isScalar(node)||node.tag))) {
     throw new Error('AmyDex could not safely update included or indirect HTTP and URL settings.');
   }
-  const trusted = proxy?.items.some(item=>isScalar(item)&&['127.0.0.1','127.0.0.1/32'].includes(item.value));
+  const trusted = proxy?.items.some(item=>isScalar(item)&&isLoopbackProxy(item.value));
   if (trusted && forwarded?.value===true && external?.value===url) return source;
   if (!trusted) {
-    if (proxy) proxy.add('127.0.0.1');
-    else http.set('trusted_proxies', document.createNode(['127.0.0.1']));
+    if (proxy) proxy.add(loopbackProxy);
+    else http.set('trusted_proxies', document.createNode([loopbackProxy]));
   }
   http.set('use_x_forwarded_for', true);
   home.set('external_url', url);
@@ -65,6 +68,11 @@ export async function supervisor(action, token, fetcher = fetch) {
   });
   const result = await answer.json().catch(()=>null);
   if (!answer.ok || result?.result !== 'ok') {
+    if (answer.status === 503 || /supervisor is not ready|system is not ready/i.test(result?.message || '')) {
+      throw Object.assign(new Error('Home Assistant Supervisor is busy or starting. AmyDex will retry when it is ready.'), {
+        code: 'supervisor_unavailable',
+      });
+    }
     const invalid = action === 'check' && [400, 422].includes(answer.status) &&
       /invalid config|configuration errors|error loading|testing configuration|failed config/i.test(result?.message || '');
     if (invalid) {

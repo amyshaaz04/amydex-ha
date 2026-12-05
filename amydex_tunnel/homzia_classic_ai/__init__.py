@@ -27,28 +27,38 @@ class ClassicAI(Homzee):
     def managed_keys(self):
         return self._request_keys.get() or {}
 
-    async def load_site_keys(self):
+    async def _site_broker_get(self, endpoint, seconds):
         path = self.hass.config.path(".storage", "amydex-classic-ai", "broker.sock")
-        timeout = aiohttp.ClientTimeout(total=2.7)
+        timeout = aiohttp.ClientTimeout(total=seconds)
         try:
             async with aiohttp.ClientSession(
                 connector=aiohttp.UnixConnector(path=path), timeout=timeout
             ) as client:
                 async with client.get(
-                    "http://localhost/credentials", allow_redirects=False
+                    f"http://localhost/{endpoint}", allow_redirects=False
                 ) as reply:
                     reply.raise_for_status()
                     data = await reply.json()
-            return {
-                item["provider"]: item["key"]
-                for item in data["credentials"]
-                if isinstance(item, dict)
-                and item.get("provider") in PROVIDERS
-                and isinstance(item.get("key"), str)
-                and item["key"]
-            }
-        except (aiohttp.ClientError, TimeoutError, ValueError, TypeError, KeyError):
+                return data if isinstance(data, dict) else {}
+        except (aiohttp.ClientError, TimeoutError, ValueError):
             return {}
+
+    async def site_ai_enabled(self):
+        return (await self._site_broker_get("status", 1.0)).get("enabled") is True
+
+    async def load_site_keys(self):
+        data = await self._site_broker_get("credentials", 14.0)
+        credentials = data.get("credentials")
+        if not isinstance(credentials, list):
+            return {}
+        return {
+            item["provider"]: item["key"]
+            for item in credentials
+            if isinstance(item, dict)
+            and item.get("provider") in PROVIDERS
+            and isinstance(item.get("key"), str)
+            and item["key"]
+        }
 
 
 class ClassicAIView(AIView):
@@ -61,16 +71,17 @@ class ClassicAIView(AIView):
         if not user.is_active:
             raise web.HTTPUnauthorized()
         engine = self.engine
-        keys = await engine.load_site_keys()
         if action == "status":
+            enabled = await engine.site_ai_enabled()
             return self.json(
                 {
                     "sitePolicy": True,
-                    "managed": bool(keys),
-                    "enabled": bool(keys),
-                    "configured": bool(keys),
+                    "managed": enabled,
+                    "enabled": enabled,
+                    "configured": enabled,
                 }
             )
+        keys = await engine.load_site_keys()
         if not keys:
             return self.json(
                 {"code": "amydex_ai_unavailable", "message": "AmyDex AI Access is unavailable."},
