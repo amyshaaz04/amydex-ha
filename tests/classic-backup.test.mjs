@@ -76,7 +76,9 @@ test('the backup panel limits access to ingress and checks form authorization', 
   const panel = await startClassicBackupPanel({ enabled: false, port: 0, ingressAddress: '127.0.0.1', stateFile: '/nonexistent' });
   t.after(() => panel.close());
   const url = 'http://127.0.0.1:' + panel.address().port;
-  const page = await (await fetch(url)).text();
+  const response = await fetch(url);
+  assert.match(response.headers.get('content-security-policy'), /connect-src 'self'/);
+  const page = await response.text();
   assert.match(page, /enable backups/);
   assert.match(page, /disabled>Back Up Now/);
   assert.equal((await fetch(url, { method: 'POST', body: new URLSearchParams({ action: 'backup' }) })).status, 403);

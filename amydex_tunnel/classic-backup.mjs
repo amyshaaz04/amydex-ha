@@ -272,7 +272,7 @@ export async function startClassicBackupPanel({
     response.setHeader('Cache-Control', 'no-store');
     response.setHeader('Referrer-Policy', 'no-referrer');
     response.setHeader('X-Content-Type-Options', 'nosniff');
-    response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
+    response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
     const url = new URL(request.url, 'http://ingress');
     if (request.method === 'GET' && url.pathname === '/status') {
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
