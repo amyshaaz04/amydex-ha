@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.7
+
+- Builds with bundled, checksum-verified dependencies so Docker does not need to reach GitHub or npm during installation.
+
 ## 1.4.6
 
 - Uses the AmyDex name in connector logs and status messages.
