@@ -1,0 +1,15 @@
+notify:
+  name: Send app notification
+  description: Send a push notification to registered Classic devices at this site.
+  fields:
+    title:
+      name: Title
+      required: true
+      selector:
+        text:
+    message:
+      name: Message
+      required: true
+      selector:
+        text:
+          multiline: true

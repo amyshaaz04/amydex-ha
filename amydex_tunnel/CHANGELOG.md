@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.9
+
+- Sends Classic automation notifications through AmyDex.
+
 ## 1.4.8
 
 - Enables Classic push registration by default once a push provider is configured in AmyDex.

@@ -14,7 +14,7 @@ from .account import ClassicAccountView
 from .app_store import AppBlobView, AppStore, AppStoreView, ClassicTransferView, ControllerDiscoveryView
 from .classic_home import ClassicHomePhotoView, ClassicHomeView
 from .device_sessions import DeviceSessionsView
-from .classic_push import ClassicPushView
+from .classic_push import ClassicPushView, register_notifications
 from .homzee import AIView, Homzee, ProviderError, PROVIDERS
 
 
@@ -171,4 +171,5 @@ async def async_setup(hass, config):
         ClassicHomeView(store), ClassicHomePhotoView(store), ClassicAccountView(hass), ClassicPushView(hass),
     ):
         hass.http.register_view(view)
+    register_notifications(hass)
     return True

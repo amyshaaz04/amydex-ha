@@ -60,3 +60,7 @@ Use **Download Latest Backup** to download the original Home Assistant `latest.t
 An enrolled AmyDex app checks the [signed Cloudflare Pages directory](https://amydex-discovery.pages.dev/amydex.txt) for the current AmyDex HTTPS address. It saves the latest verified record locally. The tunnel uses its existing connector token to fetch the current FRP gateway, routes, and TLS certificate authority. When the gateway changes, AmyDex reconnects the tunnel in place. Classic AI uses the discovered address for subsequent requests.
 
 After version 1.4.3 is installed, a server move does not require customers to restart AmyDex or re-enter their site setup code. Before retiring the old VPS, restore AmyDex's enrollment and connector records and keys on the replacement, set the replacement public IP in AmyDex, keep the customer controller hostnames pointed at the working tunnel, and verify the new address is published in the Cloudflare directory. Connections in flight may briefly reconnect during cutover.
+
+### Classic automation notifications
+
+Choose **Send notification** as an action in Classic. Enter a title and message. AmyDex sends the notification to registered Classic devices for this site when the controller runs the automation. This action requires AmyDex 1.4.9 or later and the site’s Push Notifications setting.
