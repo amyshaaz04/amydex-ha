@@ -37,6 +37,14 @@ Assign a provider key to the Classic product in AmyDex to make it available by d
 
 An imported `connector.json` or older AmyDex pairing code continues to work with the existing connector setup. The **Site setup code** field is for creating a new Homzia Lite Classic route.
 
+## Homzia Lite Classic push notifications
+
+Push registration is enabled by default for Classic enrollments. In AmyDex, configure the iOS APNs or Android UnifiedPush provider in **Products → Homzia Lite Classic → Push notifications**. Then open the updated Classic app and allow notifications. The app uses the existing Home Assistant sign-in. Android requires a supported UnifiedPush distributor.
+
+Send a message from the product to reach eligible registrations across sites, or use **Sites → [site] → Homzia Lite Classic → Push notifications** to target that site. The site panel can also pause delivery. New releases published in AmyDex can announce the update automatically. A published update also has a manual announcement action.
+
+The add-on configuration option `classic_push_notifications` can disable registration at the controller.
+
 ## Homzia Lite Classic backups
 
 1. In AmyDex, use the Home Assistant setup code for the customer's **Homzia Lite Classic** site.

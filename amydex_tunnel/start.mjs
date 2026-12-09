@@ -36,6 +36,7 @@ export function classicSetupOptions(options, productId) {
   // API checks their product before installing AI or creating any backup.
   const supported = !productId || productId === 'homzia-lite-classic';
   return {
+    pushNotifications: supported && options.classic_push_notifications !== false,
     installAi: supported && options.install_classic_ai !== false,
     dailyBackups: supported && options.classic_backups !== false,
   };
@@ -230,16 +231,20 @@ async function start() {
     broker ??= await startClassicAiBroker({
       socket: join(configDir, '.storage/amydex-classic-ai/broker.sock'),
       getEnrollment: () => enrollmentAt(false),
+      allowAi: features.installAi,
+      allowPush: features.pushNotifications,
     });
     broker.unref();
-    if (!features.installAi) return;
-    const response = await requestClassicAi(await enrollmentAt());
-    await response.body?.cancel();
-    if (!response.ok) {
-      if (response.status === 401 || response.status === 404 || response.status === 403) {
-        throw Object.assign(new Error('Waiting for this site to be authorized for Classic AI.'), { code: 'site_unavailable' });
+    if (!features.installAi && !features.pushNotifications) return;
+    if (features.installAi) {
+      const response = await requestClassicAi(await enrollmentAt());
+      await response.body?.cancel();
+      if (!response.ok) {
+        if (response.status === 401 || response.status === 404 || response.status === 403) {
+          throw Object.assign(new Error('Waiting for this site to be authorized for Classic AI.'), { code: 'site_unavailable' });
+        }
+        throw new Error('The AmyDex Classic AI service is unavailable.');
       }
-      throw new Error('The AmyDex Classic AI service is unavailable.');
     }
     const installed = await installClassicIntegration({
       configDir,
@@ -248,9 +253,9 @@ async function start() {
       restart: () => supervisor('restart', homeConfig.token),
     });
     if (installed) console.log('Homzia Lite Classic integration installed.');
-    setup = { state: 'ready', message: readyMessage + ' Classic AI setup is complete.' };
+    setup = { state: 'ready', message: readyMessage + ' Classic integration setup is complete.' };
   }, (status, changed) => {
-    setup = { ...status, message: readyMessage + ' Classic AI: ' + status.message };
+    setup = { ...status, message: readyMessage + ' Classic integration: ' + status.message };
     if (changed) console.warn(setup.message);
   });
 }

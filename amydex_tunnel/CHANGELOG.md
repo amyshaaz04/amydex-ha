@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.4.8
+
+- Enables Classic push registration by default once a push provider is configured in AmyDex.
+
 ## 1.4.7
 
 - Builds with bundled, checksum-verified dependencies so Docker does not need to reach GitHub or npm during installation.

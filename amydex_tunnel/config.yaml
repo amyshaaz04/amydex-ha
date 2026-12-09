@@ -1,5 +1,5 @@
 name: AmyDex
-version: "1.4.7"
+version: "1.4.8"
 slug: amydex_tunnel
 description: AmyDex HTTPS access and Homzia Lite Classic backups.
 url: https://github.com/amyshaaz04/amydex-ha/tree/main/amydex_tunnel
@@ -35,7 +35,9 @@ options:
   site_setup_code: ""
   install_classic_ai: true
   classic_backups: true
+  classic_push_notifications: true
 schema:
   site_setup_code: password?
   install_classic_ai: bool?
   classic_backups: bool?
+  classic_push_notifications: bool?

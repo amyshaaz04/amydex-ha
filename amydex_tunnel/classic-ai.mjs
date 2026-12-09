@@ -18,7 +18,7 @@ export function requestClassicAi({ origin, code, controllerKey, fetcher = fetch 
 
 // This socket lives in the controller's private configuration directory.
 // Only the local controller receives provider credentials.
-export async function startClassicAiBroker({ socket, getEnrollment, fetcher = fetch }) {
+export async function startClassicAiBroker({ socket, getEnrollment, allowAi = true, allowPush = false, fetcher = fetch }) {
   const directory = dirname(socket);
   await mkdir(directory, { mode: 0o700 }).catch(error => {
     if (error.code !== 'EEXIST') throw error;
@@ -54,7 +54,35 @@ export async function startClassicAiBroker({ socket, getEnrollment, fetcher = fe
 
   const server = createServer(async (request, response) => {
     response.setHeader('Cache-Control', 'no-store');
-    if (request.method !== 'GET' || !['/status', '/credentials'].includes(request.url)) {
+    if (allowPush && request.method === 'POST' && request.url === '/push') {
+      response.setHeader('Content-Type', 'application/json');
+      try {
+        let size = 0;
+        const chunks = [];
+        for await (const chunk of request) {
+          size += chunk.length;
+          if (size > 8192) {
+            response.writeHead(413).end();
+            return;
+          }
+          chunks.push(chunk);
+        }
+        const input = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+        const { origin, code, controllerKey } = await getEnrollment();
+        const result = await fetcher(new URL('/api/v1/classic-push', origin), {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${code}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ ...input, controllerKey }),
+          redirect: 'error',
+          signal: AbortSignal.timeout(10_000),
+        });
+        response.writeHead(result.status).end(await result.text());
+      } catch {
+        if (!response.headersSent) response.writeHead(503).end('{"error":"AmyDex push is unavailable."}');
+      }
+      return;
+    }
+    if (!allowAi || request.method !== 'GET' || !['/status', '/credentials'].includes(request.url)) {
       response.writeHead(404).end();
       return;
     }

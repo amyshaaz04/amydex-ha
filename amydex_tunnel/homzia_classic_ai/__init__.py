@@ -14,6 +14,7 @@ from .account import ClassicAccountView
 from .app_store import AppBlobView, AppStore, AppStoreView, ClassicTransferView, ControllerDiscoveryView
 from .classic_home import ClassicHomePhotoView, ClassicHomeView
 from .device_sessions import DeviceSessionsView
+from .classic_push import ClassicPushView
 from .homzee import AIView, Homzee, ProviderError, PROVIDERS
 
 
@@ -167,7 +168,7 @@ async def async_setup(hass, config):
     for view in (
         ClassicAppInfo(hass), ControllerDiscoveryView(hass), ClassicImportStoreView(store),
         ClassicTransferView(store), AppBlobView(hass), DeviceSessionsView(store),
-        ClassicHomeView(store), ClassicHomePhotoView(store), ClassicAccountView(hass),
+        ClassicHomeView(store), ClassicHomePhotoView(store), ClassicAccountView(hass), ClassicPushView(hass),
     ):
         hass.http.register_view(view)
     return True
