@@ -1,3 +1,7 @@
+## 1.5.1
+
+- Loads Classic storage on Home Assistant versions that predate the newer login verification API.
+
 ## 1.5.0
 
 - Installs shared Classic storage for enrolled Classic controllers even with AI and push disabled or unavailable.

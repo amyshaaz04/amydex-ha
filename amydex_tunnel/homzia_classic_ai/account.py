@@ -4,9 +4,13 @@ import asyncio
 import time
 
 from aiohttp import web
-from homeassistant.auth.providers import InvalidStepUpError, homeassistant
+from homeassistant.auth import providers
+from homeassistant.auth.providers import homeassistant
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import KEY_HASS_USER
+
+
+_InvalidStepUp = getattr(providers, "InvalidStepUpError", homeassistant.InvalidAuth)
 
 
 class ClassicAccountView(HomeAssistantView):
@@ -56,8 +60,16 @@ class ClassicAccountView(HomeAssistantView):
             if attempts >= 5:
                 raise web.HTTPTooManyRequests(headers={"Retry-After": str(max(1, int(expires - now) + 1))})
             try:
-                await provider.async_verify_step_up(user, {"password": password}, None)
-            except InvalidStepUpError:
+                verify_step_up = getattr(provider, "async_verify_step_up", None)
+                if verify_step_up is not None:
+                    await verify_step_up(user, {"password": password}, None)
+                else:
+                    if await self.hass.auth.async_get_enabled_mfa(user):
+                        raise web.HTTPUnprocessableEntity(
+                            text="Change the username in Home Assistant for this account"
+                        )
+                    await provider.async_validate_login(credential.data["username"], password)
+            except (_InvalidStepUp, homeassistant.InvalidAuth):
                 self._failed[user.id] = (attempts + 1, expires)
                 raise web.HTTPForbidden(text="Invalid current password") from None
             self._failed.pop(user.id, None)
@@ -71,4 +83,4 @@ class ClassicAccountView(HomeAssistantView):
                 except homeassistant.InvalidUsername:
                     raise web.HTTPConflict(text="That username is already in use") from None
 
-            return self.json({"username": provider.async_get_username(user), "user_id": user.id})
+            return self.json({"username": credential.data["username"], "user_id": user.id})
