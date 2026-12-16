@@ -14,6 +14,7 @@ from homeassistant.helpers.storage import Store
 from .account import ClassicAccountView
 from .app_store import AppBlobView, AppStore, AppStoreView, ClassicTransferView, ControllerDiscoveryView
 from .classic_home import ClassicHomePhotoView, ClassicHomeView
+from .classic_sidebar_migration import start_sidebar_migration
 from .device_sessions import DeviceSessionsView
 from .classic_push import ClassicPushView, register_notifications
 from .homzee import AIView, Homzee, ProviderError, PROVIDERS
@@ -166,12 +167,14 @@ async def async_setup(hass, config):
     """Register authenticated Classic services on a stock controller."""
     store = AppStore(hass)
     store.store = Store(hass, 1, "homzia.classic_app_data", private=True, atomic_writes=True)
+    shared_home = ClassicHomeView(store)
     for view in (
         ClassicAppInfo(hass), ControllerDiscoveryView(hass), ClassicImportStoreView(store),
         ClassicTransferView(store), AppBlobView(hass), DeviceSessionsView(store),
-        ClassicHomeView(store), ClassicHomePhotoView(store), ClassicAccountView(hass), ClassicPushView(hass),
+        shared_home, ClassicHomePhotoView(store), ClassicAccountView(hass), ClassicPushView(hass),
     ):
         hass.http.register_view(view)
+    start_sidebar_migration(hass, shared_home)
     register_notifications(hass)
     try:
         engine = ClassicAI(hass)

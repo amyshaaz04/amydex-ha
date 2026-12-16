@@ -31,7 +31,7 @@ Clear the setup code and restart the add-on, or stop the add-on to disconnect it
 
 AmyDex 1.5.0 installs the bundled Classic integration when a Home Assistant OS controller is enrolled for Homzia Lite Classic. Updating uses the saved enrollment. The installer validates Home Assistant's configuration and restarts Home Assistant when it replaces or first installs the integration.
 
-Classic stores its floors, areas, widget placements, photos, custom scenes, and buttons in Home Assistant. All active accounts signed into the same controller see its layout. **Migrate Data** can import the old setup into that controller.
+Classic stores its floors, areas, widget placements, photos, custom scenes, and buttons in Home Assistant. All active accounts signed into the same controller see its layout. To import a previous Classic setup, open the controller over HTTPS and open **AmyDex → Migrate Data** as a Home Assistant administrator. Sign in with the old Firebase email and password, select the old home, and start migration. The sidebar reports when Home Assistant verifies and activates the shared layout. A previously migrated home stays in place if another import is attempted. Existing controller-created pages with distinct IDs are preserved.
 
 AI and push are optional. Configure provider access in AmyDex when you want to enable chat or notifications. Classic layout storage works independently of these settings.
 

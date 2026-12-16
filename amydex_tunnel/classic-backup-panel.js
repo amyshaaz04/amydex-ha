@@ -68,3 +68,84 @@ async function refresh() {
   }
 }
 void refresh();
+
+{
+  const account = document.querySelector('#migration-account');
+  const home = document.querySelector('#migration-home');
+  const status = document.querySelector('#migration-status');
+  if (account && home && status) {
+    const csrf = document.querySelector('input[name="csrf"]').value;
+    let key;
+    const api = async body => {
+      const response = await fetch('./migration', {
+        method: body ? 'POST' : 'GET',
+        headers: { 'X-AmyDex-CSRF': csrf, ...(body ? { 'Content-Type': 'application/json' } : {}) },
+        ...(body ? { body: JSON.stringify(body) } : {}),
+      });
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error);
+      return data;
+    };
+    const renderStatus = async () => {
+      const data = await api();
+      status.textContent = data.error || data.progress || '';
+      if (data.complete) {
+        account.hidden = true;
+        home.hidden = true;
+      }
+    };
+    if (!window.isSecureContext) {
+      account.hidden = true;
+      status.textContent = 'Open the controller over HTTPS to enter your previous account password.';
+    } else {
+      account.addEventListener('submit', async event => {
+        event.preventDefault();
+        const fields = new FormData(account);
+        const password = fields.get('password');
+        account.elements.password.value = '';
+        const button = account.querySelector('button');
+        button.disabled = true;
+        status.textContent = 'Signing in to the previous account…';
+        try {
+          const data = await api({ action: 'discover', email: fields.get('email'), password });
+          key = data.key;
+          home.elements.home.replaceChildren(...data.homes.map(item => new Option(item.name, item.id)));
+          home.hidden = false;
+          account.hidden = true;
+          status.textContent = 'Select the previous home to copy to this controller.';
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          button.disabled = false;
+        }
+      });
+      home.addEventListener('submit', async event => {
+        event.preventDefault();
+        home.hidden = true;
+        const timer = setInterval(() => void renderStatus().catch(() => {}), 1800);
+        try {
+          status.textContent = 'Starting the migration…';
+          await api({ action: 'migrate', key, home: home.elements.home.value });
+          await renderStatus();
+          const queued = setInterval(async () => {
+            try {
+              const data = await api();
+              status.textContent = data.error || data.progress || '';
+              if (!data.busy) {
+                clearInterval(queued);
+                if (data.error) account.hidden = false;
+              }
+            } catch {}
+          }, 2200);
+        } catch (error) {
+          status.textContent = error.message;
+          account.hidden = false;
+        } finally {
+          clearInterval(timer);
+          key = undefined;
+        }
+      });
+      void renderStatus().catch(() => {});
+    }
+  }
+}

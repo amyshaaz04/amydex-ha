@@ -1,3 +1,8 @@
+## 1.5.2
+
+- Adds authenticated Firebase-to-controller migration in the AmyDex sidebar for Homzia Lite Classic.
+- Verifies the original layout and photos before activating it for all signed-in controller accounts.
+
 ## 1.5.1
 
 - Loads Classic storage on Home Assistant versions that predate the newer login verification API.

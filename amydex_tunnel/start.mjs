@@ -153,6 +153,7 @@ async function start() {
     getSetup: () => setup,
     token: homeConfig.token,
     stateFile: '/data/classic-backup-status.json',
+    configDir,
     port: await readIngressPort(homeConfig.token),
   }), reportRetry);
   if (optionsError) {

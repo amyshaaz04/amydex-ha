@@ -1,3 +1,4 @@
+import { createMigrationPanel } from './classic-migration.mjs';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createWriteStream } from 'node:fs';
 import { mkdtemp, open, readFile, rm } from 'node:fs/promises';
@@ -200,10 +201,11 @@ const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({
 }[c]));
 
 export async function startClassicBackupPanel({
-  enabled, getEnrollment, token, stateFile, getSetup = () => undefined,
+  enabled, getEnrollment, token, stateFile, getSetup = () => undefined, configDir,
   port = 8099, ingressAddress = '172.30.32.2',
 }) {
   const csrf = randomBytes(24).toString('hex');
+  const migration = configDir ? createMigrationPanel(configDir) : null;
   let state = await readOptional(stateFile).catch(() => {
     console.warn('Could not read the saved backup status. Checking AmyDex when setup is ready.');
   }) || {};
@@ -282,6 +284,12 @@ export async function startClassicBackupPanel({
     response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'");
     const setup = getSetup();
     const url = new URL(request.url, 'http://ingress');
+    if (migration && url.pathname === '/migration') {
+      const supplied = Buffer.from(String(request.headers['x-amydex-csrf'] || ''));
+      const expected = Buffer.from(csrf);
+      return migration(request, response, Boolean(getEnrollment) &&
+        supplied.length === expected.length && timingSafeEqual(supplied, expected));
+    }
     if (request.method === 'GET' && url.pathname === '/status') {
       response.setHeader('Content-Type', 'application/json; charset=utf-8');
       response.end(JSON.stringify({
@@ -374,7 +382,22 @@ export async function startClassicBackupPanel({
 <p id="schedule-note">${!getEnrollment ? 'Enter your Classic site setup code in AmyDex Configuration to enable backups.'
   : schedule ? 'On · Runs once a day' : 'Paused'}</p></div>
 <button id="schedule" name="action" value="${schedule ? 'pause' : 'enable'}" ${getEnrollment ? '' : 'disabled'}>${schedule ? 'Pause daily backups' : 'Enable daily backups'}</button></div></section>
-</form></main></body></html>`);
+</form>
+${migration && getEnrollment ? `<section class="card" aria-labelledby="migration-heading">
+<h2 id="migration-heading">Migrate Data</h2>
+<p>Copy floors, areas, widgets, room photos, scenes and buttons from the previous Classic account.</p>
+<p id="migration-status" role="status"></p>
+<form id="migration-account" method="post" action="./migration">
+<label>Previous account email <input name="email" type="email" required autocomplete="username" maxlength="254"></label>
+<label>Previous password <input name="password" type="password" required autocomplete="current-password" maxlength="512"></label>
+<button class="primary">Find previous homes</button>
+</form>
+<form id="migration-home" hidden>
+<label>Previous home <select name="home" required></select></label>
+<button class="primary">Migrate Data</button>
+</form>
+</section>` : ''}
+</main></body></html>`);
   };
   const server = createServer((request, response) => {
     void handle(request, response).catch(() => {
