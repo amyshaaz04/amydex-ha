@@ -244,8 +244,8 @@ export function createMigrationPanel(configDir) {
       if (!busy && receipt && (!job || receipt.job === job || receipt.state === 'invalid')) {
         return json(response, 200, receipt.state === 'complete'
           ? { complete: true, progress: 'Migration complete. The shared layout is ready in Classic.' }
-          : { error: receipt.state === 'existing'
-            ? 'This controller already has a migrated home. Its existing layout was preserved.'
+          : { error: receipt.state === 'registry'
+            ? 'The controller could not apply the imported floor or area names. Check for conflicting names and try again.'
             : 'Home Assistant could not verify the copy. The existing layout was preserved.' });
       }
       return json(response, 200, { busy, progress });

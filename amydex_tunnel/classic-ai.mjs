@@ -82,17 +82,21 @@ export async function startClassicAiBroker({ socket, getEnrollment, allowAi = tr
       }
       return;
     }
-    if (!allowAi || request.method !== 'GET' || !['/status', '/credentials'].includes(request.url)) {
+    if (request.method !== 'GET' || !['/status', '/credentials'].includes(request.url)
+        || (!allowAi && request.url === '/credentials')) {
       response.writeHead(404).end();
       return;
     }
     response.setHeader('Content-Type', 'application/json');
     if (request.url === '/status') {
+      if (!allowAi) return response.end(JSON.stringify({ enabled: false }));
       // The app polls with a three-second deadline. Keep only the policy result;
       // every chat still verifies the current site policy and requests its keys.
       const age = Date.now() - (lastPolicy?.at ?? 0);
       if (Date.now() - lastPolicyAttempt >= policyRefreshMs) void load();
-      response.end(JSON.stringify({ enabled: lastPolicy?.enabled === true && age < policyExpiryMs }));
+      response.end(JSON.stringify(lastPolicy && age < policyExpiryMs
+        ? { enabled: lastPolicy.enabled }
+        : { pending: true }));
       return;
     }
     response.end(JSON.stringify({ credentials: await load() }));

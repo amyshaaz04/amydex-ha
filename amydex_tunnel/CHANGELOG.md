@@ -1,3 +1,11 @@
+## 1.5.3
+
+- Reports an AI policy check as pending until the site policy is available.
+- Applies controller administrator edits from Classic to Home Assistant floors and areas.
+- Removes deleted floors and areas from both layouts, including their widget placements.
+- Replaces the shared Classic setup with the verified home selected in sidebar migration.
+- Keeps the previous shared setup on the controller when migration replaces it.
+
 ## 1.5.2
 
 - Adds authenticated Firebase-to-controller migration in the AmyDex sidebar for Homzia Lite Classic.

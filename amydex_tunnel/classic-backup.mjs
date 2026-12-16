@@ -385,7 +385,7 @@ export async function startClassicBackupPanel({
 </form>
 ${migration && getEnrollment ? `<section class="card" aria-labelledby="migration-heading">
 <h2 id="migration-heading">Migrate Data</h2>
-<p>Copy floors, areas, widgets, room photos, scenes and buttons from the previous Classic account.</p>
+<p>Replace this controller’s shared Classic setup with floors, areas, widgets, room photos, scenes and buttons from the selected previous home.</p>
 <p id="migration-status" role="status"></p>
 <form id="migration-account" method="post" action="./migration">
 <label>Previous account email <input name="email" type="email" required autocomplete="username" maxlength="254"></label>

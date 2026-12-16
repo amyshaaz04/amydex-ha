@@ -11,8 +11,11 @@ import re
 from aiohttp import web
 from homeassistant.components.http import HomeAssistantView
 from homeassistant.components.http.auth import KEY_HASS_USER
+from homeassistant.core import callback
+from homeassistant.helpers import area_registry, floor_registry
 
 from .app_store import transform
+from .classic_registry import registry_deletions, rooms, sync_registry
 
 _SELECTION = hashlib.sha256(b"homzia:classic:active-migration:v1").hexdigest()
 _DIGEST = re.compile(r"[a-f0-9]{64}")
@@ -75,7 +78,8 @@ def _public(home):
         return {"home": None, "layoutVersion": 1}
     return {"home": {
         "revision": 0,
-        **{key: value for key, value in home.items() if key != "owner"},
+        **{key: value for key, value in home.items()
+           if key not in {"owner", "migrationJob"}},
     }, "layoutVersion": 1}
 
 
@@ -84,14 +88,56 @@ class ClassicHomeView(HomeAssistantView):
     name = "homzia:classic_app_home"
     requires_auth = True
 
-    def __init__(self, store):
+    def __init__(self, store, hass):
         self.store = store
+        self.hass = hass
 
-    async def _current(self, data):
+    def sync_registry(self, previous, current, removed_native=()):
+        sync_registry(self.hass, previous, current, removed_native)
+
+    def start_registry_sync(self):
+        hass = self.hass
+        areas = area_registry.async_get(hass)
+        parents = {area.id: area.floor_id for area in areas.async_list_areas()}
+
+        async def reconcile(children=None):
+            async with self.store.lock:
+                await self._current(await self.store.load(), children)
+
+        @callback
+        def area_changed(event):
+            area_id = event.data.get("area_id")
+            if event.data["action"] == "remove":
+                parents.pop(area_id, None)
+                hass.async_create_task(reconcile())
+            elif area_id and (area := areas.async_get_area(area_id)) is not None:
+                old_floor = parents.get(area_id)
+                if (area.floor_id is None and old_floor is not None
+                        and floor_registry.async_get(hass).async_get_floor(old_floor) is None):
+                    # HA may detach the areas before its floor callback is delivered.
+                    return
+                parents[area_id] = area.floor_id
+
+        @callback
+        def floor_changed(event):
+            if event.data["action"] != "remove":
+                return
+            floor_id = event.data["floor_id"]
+            children = {area_id for area_id, parent in parents.items() if parent == floor_id}
+            hass.async_create_task(reconcile({floor_id: children}))
+
+        hass.bus.async_listen(area_registry.EVENT_AREA_REGISTRY_UPDATED, area_changed)
+        hass.bus.async_listen(floor_registry.EVENT_FLOOR_REGISTRY_UPDATED, floor_changed)
+
+    async def _current(self, data, children=None):
         home = data.get(_LAYOUT)
         if home is None and (home := _upgrade_existing(data)) is not None:
             await self._save(data, home)
-        return home
+            data = self.store.data
+        updated = registry_deletions(self.hass, home, children)
+        if updated is not home:
+            await self._save(data, updated)
+        return updated
 
     async def _save(self, data, home, *, previous=None):
         updated = {**data, _LAYOUT: home}
@@ -171,6 +217,17 @@ class ClassicHomeView(HomeAssistantView):
                     raise web.HTTPBadRequest()
                 updated = {**current, "navigation": transform(value)}
                 updated.pop("nativeNavigation", None)
+                removed_native = body.get("removedNative", [])
+                if not isinstance(removed_native, list) or any(
+                        not isinstance(row_id, str) for row_id in removed_native):
+                    raise web.HTTPBadRequest()
+                if rooms(current) != rooms(updated) or removed_native:
+                    if not user.is_admin:
+                        raise web.HTTPForbidden(text="An administrator must change controller floors and areas")
+                    try:
+                        self.sync_registry(current, updated, removed_native)
+                    except ValueError as error:
+                        raise web.HTTPConflict(text=str(error)) from error
             elif action == "preset":
                 section, row_id, value = body.get("section"), body.get("id"), body.get("value")
                 if (not isinstance(section, str) or section not in _PRESETS

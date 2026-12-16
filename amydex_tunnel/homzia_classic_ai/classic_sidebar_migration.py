@@ -69,22 +69,22 @@ def start_sidebar_migration(hass, view):
             data = await view.store.load()
             current = await view._current(data)
             data = await view.store.load()
-            if current and current["copyId"] == copy_id:
-                # Home Assistant can restart after committing and before writing the receipt.
-                state = "complete"
-            elif current and current["copyId"] != "native-layout":
-                state = "existing"
-            else:
+            if not current or current.get("migrationJob") != job:
                 imported = {
                     "copyId": copy_id, "copy": copy, "owner": _OWNER,
                     "confirmed": True, "navigation": None, "presets": {},
+                    "migrationJob": job,
                     "revision": 1 + (current or {}).get("revision", 0),
                 }
-                if current:
-                    imported["nativeNavigation"] = current["navigation"]
-                    imported["nativePresets"] = current["presets"]
+                if hasattr(view, "sync_registry"):
+                    try:
+                        view.sync_registry(current, imported)
+                    except ValueError:
+                        _LOGGER.warning("Classic migration could not apply the floor and area names")
+                        await hass.async_add_executor_job(_finish, directory, job, "registry")
+                        return
                 await view._save(data, imported, previous=current)
-                state = "complete"
+            state = "complete"
             await hass.async_add_executor_job(_finish, directory, job, state)
 
     async_track_time_interval(hass, apply_pending, timedelta(seconds=5))

@@ -50,7 +50,8 @@ class ClassicAI(Homzee):
             return {}
 
     async def site_ai_enabled(self):
-        return (await self._site_broker_get("status", 1.0)).get("enabled") is True
+        enabled = (await self._site_broker_get("status", 1.0)).get("enabled")
+        return enabled if isinstance(enabled, bool) else None
 
     async def load_site_keys(self):
         data = await self._site_broker_get("credentials", 14.0)
@@ -79,6 +80,8 @@ class ClassicAIView(AIView):
         engine = self.engine
         if action == "status":
             enabled = await engine.site_ai_enabled()
+            if enabled is None:
+                return self.json({"sitePolicy": True, "pending": True})
             return self.json(
                 {
                     "sitePolicy": True,
@@ -167,7 +170,7 @@ async def async_setup(hass, config):
     """Register authenticated Classic services on a stock controller."""
     store = AppStore(hass)
     store.store = Store(hass, 1, "homzia.classic_app_data", private=True, atomic_writes=True)
-    shared_home = ClassicHomeView(store)
+    shared_home = ClassicHomeView(store, hass)
     for view in (
         ClassicAppInfo(hass), ControllerDiscoveryView(hass), ClassicImportStoreView(store),
         ClassicTransferView(store), AppBlobView(hass), DeviceSessionsView(store),
@@ -175,6 +178,7 @@ async def async_setup(hass, config):
     ):
         hass.http.register_view(view)
     start_sidebar_migration(hass, shared_home)
+    shared_home.start_registry_sync()
     register_notifications(hass)
     try:
         engine = ClassicAI(hass)

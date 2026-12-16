@@ -77,7 +77,7 @@ test('the availability probe returns while a slower policy request is still pend
       catch (error) { reject(error); }
     }).on('error', reject);
   });
-  assert.deepEqual(await read('/status'), { enabled: false });
+  assert.deepEqual(await read('/status'), { pending: true });
   assert.equal(requested, 1);
   assert.deepEqual(await read('/credentials'), { credentials: [{ provider: 'gemini', key: 'test-key' }] });
   assert.equal(requested, 1);
