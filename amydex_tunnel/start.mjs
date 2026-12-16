@@ -42,6 +42,12 @@ export function classicSetupOptions(options, productId) {
   };
 }
 
+export async function installClassicForEnrollment(productId, verifyLegacyEnrollment, install) {
+  if (productId && productId !== 'homzia-lite-classic') return false;
+  if (!productId) await verifyLegacyEnrollment();
+  return install();
+}
+
 async function controllerKey(file) {
   try {
     await writeFile(file,randomBytes(32).toString('hex'),{flag:'wx',mode:0o600});
@@ -226,38 +232,46 @@ async function start() {
   const features = classicSetupOptions(options, productId);
   panel.setEnrollment(enrollmentAt);
 
-  let broker;
   await retrySetup(async () => {
-    broker ??= await startClassicAiBroker({
-      socket: join(configDir, '.storage/amydex-classic-ai/broker.sock'),
-      getEnrollment: () => enrollmentAt(false),
-      allowAi: features.installAi,
-      allowPush: features.pushNotifications,
-    });
-    broker.unref();
-    if (!features.installAi && !features.pushNotifications) return;
-    if (features.installAi) {
-      const response = await requestClassicAi(await enrollmentAt());
-      await response.body?.cancel();
-      if (!response.ok) {
-        if (response.status === 401 || response.status === 404 || response.status === 403) {
-          throw Object.assign(new Error('Waiting for this site to be authorized for Classic AI.'), { code: 'site_unavailable' });
+    const installed = await installClassicForEnrollment(
+      productId,
+      async () => {
+        // Old enrollment records did not include a product ID. Authenticate
+        // this one before enabling any Classic routes on its controller.
+        const response = await requestClassicAi(await enrollmentAt());
+        await response.body?.cancel();
+        if (!response.ok) {
+          throw Object.assign(new Error('Waiting to verify this Classic enrollment.'), { code: 'site_unavailable' });
         }
-        throw new Error('The AmyDex Classic AI service is unavailable.');
-      }
-    }
-    const installed = await installClassicIntegration({
-      configDir,
-      source: '/app/homzia_classic_ai',
-      check: () => supervisor('check', homeConfig.token),
-      restart: () => supervisor('restart', homeConfig.token),
-    });
+      },
+      () => installClassicIntegration({
+        configDir,
+        source: '/app/homzia_classic_ai',
+        check: () => supervisor('check', homeConfig.token),
+        restart: () => supervisor('restart', homeConfig.token),
+      }),
+    );
     if (installed) console.log('Homzia Lite Classic integration installed.');
-    setup = { state: 'ready', message: readyMessage + ' Classic integration setup is complete.' };
+    setup = { state: 'ready', message: readyMessage + ' Classic shared storage is ready.' };
   }, (status, changed) => {
     setup = { ...status, message: readyMessage + ' Classic integration: ' + status.message };
     if (changed) console.warn(setup.message);
   });
+
+  if (features.installAi || features.pushNotifications) {
+    await retrySetup(async () => {
+      const broker = await startClassicAiBroker({
+        socket: join(configDir, '.storage/amydex-classic-ai/broker.sock'),
+        getEnrollment: () => enrollmentAt(false),
+        allowAi: features.installAi,
+        allowPush: features.pushNotifications,
+      });
+      broker.unref();
+    }, (status, changed) => {
+      if (changed) console.warn('Classic AI and notifications: ' + status.message);
+    });
+  }
+
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {

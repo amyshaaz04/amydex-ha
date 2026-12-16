@@ -1,3 +1,9 @@
+## 1.5.0
+
+- Installs shared Classic storage for enrolled Classic controllers even with AI and push disabled or unavailable.
+- Shares Classic floors, areas, widget placements, room photos, scenes, and buttons across signed-in accounts, including homes created without a legacy migration.
+- Protects shared layouts from stale edits and keeps existing controller-created rooms when importing a legacy backup.
+
 # Changelog
 
 ## 1.4.9

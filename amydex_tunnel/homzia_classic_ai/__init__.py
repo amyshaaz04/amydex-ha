@@ -1,6 +1,7 @@
 """Authenticated Classic chat using the AmyDex Tunnel's private socket."""
 
 from contextvars import ContextVar
+import logging
 import re
 
 import aiohttp
@@ -16,6 +17,9 @@ from .classic_home import ClassicHomePhotoView, ClassicHomeView
 from .device_sessions import DeviceSessionsView
 from .classic_push import ClassicPushView, register_notifications
 from .homzee import AIView, Homzee, ProviderError, PROVIDERS
+
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class ClassicAI(Homzee):
@@ -160,9 +164,6 @@ class ClassicImportStoreView(AppStoreView):
 
 async def async_setup(hass, config):
     """Register authenticated Classic services on a stock controller."""
-    engine = ClassicAI(hass)
-    await engine.load()
-    hass.http.register_view(ClassicAIView(engine))
     store = AppStore(hass)
     store.store = Store(hass, 1, "homzia.classic_app_data", private=True, atomic_writes=True)
     for view in (
@@ -172,4 +173,11 @@ async def async_setup(hass, config):
     ):
         hass.http.register_view(view)
     register_notifications(hass)
+    try:
+        engine = ClassicAI(hass)
+        await engine.load()
+    except Exception:
+        _LOGGER.exception("Classic shared storage is available, but Classic AI could not start")
+    else:
+        hass.http.register_view(ClassicAIView(engine))
     return True

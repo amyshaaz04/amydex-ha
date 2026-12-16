@@ -27,11 +27,13 @@ If **Supervisor is not ready** appears, wait for Home Assistant to finish starti
 
 Clear the setup code and restart the add-on, or stop the add-on to disconnect it. To remove the tunnel and DNS record, use **Revoke remote access** on that installation in AmyDex. Keep the setup code private.
 
-## Classic AI and migration storage
+## Classic shared storage and AI
 
-AmyDex 1.4.4 installs the bundled Classic AI and migration component by default after you save a Classic site setup code and start the add-on. The first setup checks Home Assistant configuration and may restart Home Assistant. Check the AmyDex log for the installation result.
+AmyDex 1.5.0 installs the bundled Classic integration when a Home Assistant OS controller is enrolled for Homzia Lite Classic. Updating uses the saved enrollment. The installer validates Home Assistant's configuration and restarts Home Assistant when it replaces or first installs the integration.
 
-Assign a provider key to the Classic product in AmyDex to make it available by default to its sites, or assign a site-specific key. The site's AI Access setting controls the AI icon and chat after setup. Classic's **Migrate Data** flow can also store and verify a copy of the old setup on this controller.
+Classic stores its floors, areas, widget placements, photos, custom scenes, and buttons in Home Assistant. All active accounts signed into the same controller see its layout. **Migrate Data** can import the old setup into that controller.
+
+AI and push are optional. Configure provider access in AmyDex when you want to enable chat or notifications. Classic layout storage works independently of these settings.
 
 ## Existing AmyDex tunnels
 

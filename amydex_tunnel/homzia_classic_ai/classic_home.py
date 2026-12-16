@@ -18,6 +18,7 @@ _SELECTION = hashlib.sha256(b"homzia:classic:active-migration:v1").hexdigest()
 _DIGEST = re.compile(r"[a-f0-9]{64}")
 _PRESETS = {"customScenes", "customButtons"}
 _LAYOUT = "classic_home"
+_NATIVE = "native-layout"
 
 
 def read_archive(documents, owner, copy_id):
@@ -62,10 +63,20 @@ def _upgrade_existing(data):
     return confirmed[0] if len(confirmed) == 1 else None
 
 
+def _native_home():
+    return {
+        "copyId": _NATIVE, "copy": {"data": {}, "photos": {}},
+        "confirmed": False, "navigation": [], "presets": {}, "revision": 0,
+    }
+
+
 def _public(home):
-    return {"home": None if home is None else {
-        key: value for key, value in home.items() if key != "owner"
-    }}
+    if home is None:
+        return {"home": None, "layoutVersion": 1}
+    return {"home": {
+        "revision": 0,
+        **{key: value for key, value in home.items() if key != "owner"},
+    }, "layoutVersion": 1}
 
 
 class ClassicHomeView(HomeAssistantView):
@@ -111,6 +122,8 @@ class ClassicHomeView(HomeAssistantView):
             current = await self._current(data)
             # _current can persist an upgrade. Keep that document on later saves.
             data = await self.store.load()
+            if current is None and copy_id == _NATIVE and action in {"navigation", "preset"}:
+                current = _native_home()
             if action == "reimport":
                 if current is None or current["copyId"] != body.get("previousCopyId"):
                     raise web.HTTPConflict(text="The shared home changed")
@@ -118,7 +131,8 @@ class ClassicHomeView(HomeAssistantView):
                     raise web.HTTPConflict(text="Migration is complete for this controller")
                 if not user.is_admin and user.id != current["owner"]:
                     raise web.HTTPForbidden(text="Only the installer or migration owner can reimport this setup")
-            if action == "reimport" or (action == "publish" and current is None):
+            if action == "reimport" or (action == "publish" and
+                    (current is None or current["copyId"] == _NATIVE)):
                 try:
                     documents = data["users"].get(user.id, {}).get("documents", {})
                     archive = read_archive(documents, user.id, copy_id)
@@ -127,7 +141,11 @@ class ClassicHomeView(HomeAssistantView):
                 candidate = {
                     "copyId": copy_id, "copy": archive, "owner": user.id,
                     "confirmed": False, "navigation": None, "presets": {},
+                    "revision": 1 + (current or {}).get("revision", 0),
                 }
+                if current and current["copyId"] == _NATIVE:
+                    candidate["nativeNavigation"] = current["navigation"]
+                    candidate["nativePresets"] = current["presets"]
                 if current is not None and not current["confirmed"] and current["copyId"] == copy_id:
                     return self.json(_public(current))
                 await self._save(data, candidate, previous=current)
@@ -137,16 +155,22 @@ class ClassicHomeView(HomeAssistantView):
             if action == "publish":
                 return self.json(_public(current))
             if action == "confirm":
+                if copy_id == _NATIVE:
+                    raise web.HTTPBadRequest()
                 if current["confirmed"]:
                     return self.json(_public(current))
                 updated = {**current, "confirmed": True}
             elif action == "navigation":
+                expected = body.get("revision")
+                if expected is not None and expected != current.get("revision", 0):
+                    raise web.HTTPConflict(text="The shared layout changed")
                 value = body.get("navigation")
                 if not isinstance(value, list) or any(
                         not isinstance(row, dict) or not isinstance(row.get("id"), str)
                         for row in value):
                     raise web.HTTPBadRequest()
                 updated = {**current, "navigation": transform(value)}
+                updated.pop("nativeNavigation", None)
             elif action == "preset":
                 section, row_id, value = body.get("section"), body.get("id"), body.get("value")
                 if (not isinstance(section, str) or section not in _PRESETS
@@ -166,6 +190,8 @@ class ClassicHomeView(HomeAssistantView):
                                             if isinstance(row, dict) and deleted.get(key) is not True]
                     else:
                         presets[section] = document.get("data") or []
+                    native = (current.get("nativePresets") or {}).get(section) or []
+                    presets[section] = [*presets[section], *native]
                 rows = {row["id"]: row for row in presets[section]
                         if isinstance(row, dict) and isinstance(row.get("id"), str)}
                 if value is None:
@@ -177,6 +203,7 @@ class ClassicHomeView(HomeAssistantView):
             else:
                 raise web.HTTPBadRequest()
 
+            updated["revision"] = current.get("revision", 0) + 1
             await self._save(data, updated)
             return self.json(_public(updated))
 
@@ -231,7 +258,5 @@ class ClassicHomePhotoView(HomeAssistantView):
             os.replace(temporary, path)
 
         async with self.store.lock:
-            if (await self.store.load()).get(_LAYOUT) is None:
-                raise web.HTTPNotFound()
             await self.store.hass.async_add_executor_job(save)
         return self.json({"stored": True})

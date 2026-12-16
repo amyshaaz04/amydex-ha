@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import { installClassicIntegration } from '../amydex_tunnel/install-classic.mjs';
-import { classicSetupOptions } from '../amydex_tunnel/start.mjs';
+import { classicSetupOptions, installClassicForEnrollment } from '../amydex_tunnel/start.mjs';
 import { requestHomeTunnel } from '../amydex_tunnel/home-assistant.mjs';
 
 test('a Classic setup code defaults to AI and daily backups, with explicit opt-outs', () => {
@@ -24,6 +24,17 @@ test('enrollment supplies the product before enabling Classic features', async t
   const route = await requestHomeTunnel('https://amy.example.com', code, false, 8123, 'Sample Home', 'c'.repeat(64));
   assert.equal(route.productId, 'homzia-lite');
   assert.deepEqual(classicSetupOptions({}, route.productId), { pushNotifications: false, installAi: false, dailyBackups: false });
+});
+
+test('enrolled Classic storage installs without optional services or a cloud preflight', async () => {
+  let installs = 0;
+  const install = async () => { installs++; return true; };
+  const verifyLegacy = async () => { throw new Error('AmyDex unavailable'); };
+  assert.equal(await installClassicForEnrollment('homzia-lite-classic', verifyLegacy, install), true);
+  assert.equal(await installClassicForEnrollment('homzia-lite', verifyLegacy, install), false);
+  await assert.rejects(installClassicForEnrollment(undefined, verifyLegacy, install), /unavailable/);
+  assert.equal(await installClassicForEnrollment(undefined, async () => {}, install), true);
+  assert.equal(installs, 2);
 });
 
 test('Classic setup preserves YAML, installs once and rolls back failed upgrades', async t => {
