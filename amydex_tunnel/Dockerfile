@@ -18,5 +18,6 @@ COPY --from=dependencies /out/licenses/frp /usr/local/share/licenses/frp
 COPY --from=dependencies /out/node_modules/ ./node_modules/
 COPY package.json package-lock.json ./
 COPY start.mjs connector-installer.mjs managed-agent.mjs bridges.mjs home-assistant.mjs supervisor-http.mjs discovery.mjs classic-ai.mjs install-classic.mjs classic-backup.mjs classic-backup-panel.css classic-backup-panel.js classic-migration.mjs classic-firebase-config.json ./
+COPY app-updates.mjs ./
 COPY homzia_classic_ai/ ./homzia_classic_ai/
 ENTRYPOINT ["node", "/app/start.mjs"]

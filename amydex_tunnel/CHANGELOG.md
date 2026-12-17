@@ -1,3 +1,8 @@
+## 1.5.5
+
+- Checks for new AmyDex releases every five minutes while the controller is ready and Home Assistant’s Auto update switch is on.
+- Asks Supervisor to back up and update AmyDex, with checks for breaking releases and active AmyDex backups or migrations.
+
 ## 1.5.4
 
 - Lets regular Homzia Lite Classic users save and run their own device automations.

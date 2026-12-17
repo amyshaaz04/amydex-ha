@@ -235,7 +235,7 @@ export function createMigrationPanel(configDir) {
   const json = (response, status, body) => {
     response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' }).end(JSON.stringify(body));
   };
-  return async (request, response, authorized) => {
+  const handle = async (request, response, authorized) => {
     if (!authorized) return json(response, 403, { error: 'Open AmyDex as a Home Assistant administrator.' });
     if (request.method === 'GET') {
       const receipt = await result();
@@ -299,4 +299,6 @@ export function createMigrationPanel(configDir) {
       return json(response, 400, { error: migrationError(error) });
     }
   };
+  handle.hasActiveWork = async () => busy || Boolean(await queued());
+  return handle;
 }

@@ -426,6 +426,7 @@ ${migration && getEnrollment ? `<section class="card" aria-labelledby="migration
     clearInterval(repeat);
   });
   let enrollmentTimer;
+  server.hasActiveWork = async () => Boolean(pending || await migration?.hasActiveWork());
   server.setEnrollment = enrollment => {
     getEnrollment = enrollment;
     refreshLatest();

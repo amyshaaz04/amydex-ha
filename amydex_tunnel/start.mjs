@@ -13,6 +13,7 @@ import { configureProxy, confirmProxy, inspectHome, proxyConfigured, readHomeNam
 import { requestClassicAi, startClassicAiBroker } from './classic-ai.mjs';
 import { installClassicIntegration } from './install-classic.mjs';
 import { startClassicBackupPanel } from './classic-backup.mjs';
+import { startAmyDexUpdates } from './app-updates.mjs';
 
 async function readIngressPort(token) {
   const response = await fetch('http://supervisor/addons/self/info', {
@@ -162,6 +163,12 @@ async function start() {
     return;
   }
 
+  let updatesReady = false;
+  const stopUpdates = startAmyDexUpdates({
+    token: homeConfig.token,
+    canUpdate: async () => updatesReady && !await panel.hasActiveWork(),
+  });
+  panel.once('close', stopUpdates);
   const runtimeDir = await mkdtemp(join(tmpdir(), 'amydex-tunnel-'));
   process.once('exit', () => rmSync(runtimeDir, { recursive: true, force: true }));
   if (!code || legacyPairing) {
@@ -176,6 +183,7 @@ async function start() {
       await startConnector(connector, { identityFile, runtimeDir, frpc });
       panel.unref();
       setup = { state: 'ready', message: 'AmyDex connector started.' };
+      updatesReady = true;
     }, reportRetry);
     return;
   }
@@ -224,7 +232,10 @@ async function start() {
 
   const readyMessage = 'AmyDex remote access is configured.';
   setup = { state: 'ready', message: readyMessage };
-  if (productId && productId !== 'homzia-lite-classic') return;
+  if (productId && productId !== 'homzia-lite-classic') {
+    updatesReady = true;
+    return;
+  }
   const enrollmentAt = async (waitForRefresh = true) => ({
     origin: await directory.resolve(fallbackServer, { waitForRefresh }),
     code,
@@ -258,6 +269,7 @@ async function start() {
     setup = { ...status, message: readyMessage + ' Classic integration: ' + status.message };
     if (changed) console.warn(setup.message);
   });
+  updatesReady = true;
 
   if (features.installAi || features.pushNotifications) {
     await retrySetup(async () => {

@@ -19,6 +19,10 @@ If you already have a remote connection, keep it running while you test the new 
 
 ## Updating AmyDex
 
+Starting with AmyDex 1.5.5, keep **Auto update** on in the AmyDex app’s **Info** page. Once setup is ready, AmyDex checks the official repository every five minutes. When Supervisor confirms a compatible release, AmyDex creates a local backup of the installed add-on and requests the update. AmyDex waits for its active backups and migrations to finish and respects releases marked as breaking.
+
+Controllers running an earlier version can receive 1.5.5 through Home Assistant’s normal automatic update schedule or install it manually for an earlier rollout. The tunnel briefly reconnects during an update. Your existing setup code stays in place.
+
 Update from Home Assistant's local address or use your usual independent remote connection. When the update runs over AmyDex itself, replacing the app briefly interrupts the tunnel. If Home Assistant shows **The update could not be started: [object Object]**, reopen the AmyDex Info page after it reconnects and check **Current version** before retrying.
 
 If **Supervisor is not ready** appears, wait for Home Assistant to finish starting, updating, backing up, or restoring, then try again. If the message persists, check **Settings → System → Logs → Supervisor** for the reason the update is blocked.
