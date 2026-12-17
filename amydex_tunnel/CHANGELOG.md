@@ -1,3 +1,7 @@
+## 1.5.6
+
+- Follow-up release for verifying automatic updates from AmyDex 1.5.5.
+
 ## 1.5.5
 
 - Checks for new AmyDex releases every five minutes while the controller is ready and Home Assistant’s Auto update switch is on.
