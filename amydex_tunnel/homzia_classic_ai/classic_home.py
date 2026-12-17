@@ -15,11 +15,11 @@ from homeassistant.core import callback
 from homeassistant.helpers import area_registry, floor_registry
 
 from .app_store import transform
-from .classic_registry import registry_deletions, rooms, sync_registry
+from .classic_registry import edit_shared_layout, registry_deletions, rooms, sync_registry
 
 _SELECTION = hashlib.sha256(b"homzia:classic:active-migration:v1").hexdigest()
 _DIGEST = re.compile(r"[a-f0-9]{64}")
-_PRESETS = {"customScenes", "customButtons"}
+_PRESETS = {"customScenes", "customButtons", "widgetNames"}
 _LAYOUT = "classic_home"
 _NATIVE = "native-layout"
 
@@ -221,19 +221,30 @@ class ClassicHomeView(HomeAssistantView):
                 if not isinstance(removed_native, list) or any(
                         not isinstance(row_id, str) for row_id in removed_native):
                     raise web.HTTPBadRequest()
-                if rooms(current) != rooms(updated) or removed_native:
+                try:
                     if not user.is_admin:
-                        raise web.HTTPForbidden(text="An administrator must change controller floors and areas")
-                    try:
+                        if removed_native:
+                            raise PermissionError("An administrator must remove controller rooms.")
+                        edit_shared_layout(self.hass, current, updated)
+                    elif rooms(current) != rooms(updated) or removed_native:
                         self.sync_registry(current, updated, removed_native)
-                    except ValueError as error:
-                        raise web.HTTPConflict(text=str(error)) from error
+                except PermissionError as error:
+                    raise web.HTTPForbidden(text=str(error)) from error
+                except ValueError as error:
+                    raise web.HTTPConflict(text=str(error)) from error
             elif action == "preset":
                 section, row_id, value = body.get("section"), body.get("id"), body.get("value")
                 if (not isinstance(section, str) or section not in _PRESETS
                         or not isinstance(row_id, str) or not row_id
                         or (value is not None and not isinstance(value, dict))):
                     raise web.HTTPBadRequest()
+                if section == "widgetNames" and (
+                    value is None or set(value) != {"name"}
+                    or not isinstance(value["name"], str)
+                    or not 1 <= len(value["name"].strip()) <= 100
+                    or len(row_id) > 180
+                ):
+                    raise web.HTTPBadRequest(text="Enter a widget name from 1 to 100 characters")
                 presets = dict(current["presets"])
                 if section not in presets:
                     group = current["copy"]["data"].get(section, {})

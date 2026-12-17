@@ -219,3 +219,74 @@ def registry_deletions(hass, home, children_by_floor=None):
         for group, removed in (("floors", removed_floors), ("areas", removed_areas))
     }
     return updated
+
+
+def edit_shared_layout(hass, previous, current):
+    """Allow app edits and renames without creating, moving or removing registry rooms."""
+    old_floors, old_areas = rooms(previous)
+    new_floors, new_areas = rooms(current)
+    links = previous.get("registryRooms") or {}
+    floors = floor_registry.async_get(hass)
+    areas = area_registry.async_get(hass)
+    floor_entries = {entry.floor_id: entry for entry in floors.async_list_floors()}
+    area_entries = {entry.id: entry for entry in areas.async_list_areas()}
+    floor_ids = dict(links.get("floors", {}))
+    area_ids = dict(links.get("areas", {}))
+
+    for row_id in new_floors:
+        if row_id.startswith("ha_floor_"):
+            native_id = row_id.removeprefix("ha_floor_")
+            if native := floor_entries.get(native_id):
+                floor_ids.setdefault(row_id, native_id)
+                old_floors.setdefault(row_id, native.name)
+
+    for row_id in new_areas:
+        if row_id.startswith("ha_area_"):
+            native_id = row_id.removeprefix("ha_area_")
+            if native := area_entries.get(native_id):
+                area_ids.setdefault(row_id, native_id)
+                if row_id not in old_areas:
+                    parent = next(
+                        (row for row in new_floors if floor_ids.get(row) == native.floor_id),
+                        None,
+                    ) if native.floor_id else None
+                    if native.floor_id and parent is None:
+                        raise ValueError("Refresh this floor before editing its areas.")
+                    old_areas[row_id] = (native.name, parent)
+
+    if old_floors.keys() != new_floors.keys() or {
+        key: parent for key, (_, parent) in old_areas.items()
+    } != {key: parent for key, (_, parent) in new_areas.items()}:
+        raise PermissionError("An administrator must create, move or remove controller rooms.")
+
+    def plan(entries, mapping, before, after):
+        occupied = {entry.name.casefold(): identifier for identifier, entry in entries.items()}
+        changes = {}
+        for row, name in after.items():
+            if name == before[row]:
+                continue
+            identifier = mapping.get(row)
+            if identifier not in entries:
+                raise ValueError("Refresh the shared layout before renaming this room.")
+            if not name or len(name) > 100:
+                raise ValueError("Enter a room name from 1 to 100 characters.")
+            other = occupied.get(name.casefold())
+            if other is not None and other != identifier:
+                raise ValueError("A controller room already uses this name.")
+            if identifier in changes:
+                raise ValueError("The layout has duplicate room links.")
+            occupied[name.casefold()] = identifier
+            changes[identifier] = name
+        return changes
+
+    floor_changes = plan(floor_entries, floor_ids, old_floors, new_floors)
+    area_changes = plan(
+        area_entries, area_ids,
+        {key: name for key, (name, _) in old_areas.items()},
+        {key: name for key, (name, _) in new_areas.items()},
+    )
+    for identifier, name in floor_changes.items():
+        floors.async_update(identifier, name=name)
+    for identifier, name in area_changes.items():
+        areas.async_update(identifier, name=name)
+    current["registryRooms"] = {"floors": floor_ids, "areas": area_ids}

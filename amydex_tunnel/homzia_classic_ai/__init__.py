@@ -12,6 +12,7 @@ from homeassistant.helpers import instance_id
 from homeassistant.helpers.storage import Store
 
 from .account import ClassicAccountView
+from .classic_automations import ClassicRules, ClassicRulesView
 from .app_store import AppBlobView, AppStore, AppStoreView, ClassicTransferView, ControllerDiscoveryView
 from .classic_home import ClassicHomePhotoView, ClassicHomeView
 from .classic_sidebar_migration import start_sidebar_migration
@@ -177,6 +178,9 @@ async def async_setup(hass, config):
         shared_home, ClassicHomePhotoView(store), ClassicAccountView(hass), ClassicPushView(hass),
     ):
         hass.http.register_view(view)
+    rules = ClassicRules(hass)
+    await rules.initialize()
+    hass.http.register_view(ClassicRulesView(rules))
     start_sidebar_migration(hass, shared_home)
     shared_home.start_registry_sync()
     register_notifications(hass)

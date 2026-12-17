@@ -202,3 +202,27 @@ registry_module.sync_registry(None, app_home, {"navigation": []})
 assert set(area_registry.entries) == {outside}
 
 print("Verified import replacement and room deletion in both directions.")
+
+# Regular users can edit the app layout and rename linked rooms, without
+# changing native topology or creating links by reusing other room names.
+floor = floor_registry.async_create(name="Regular floor")
+area = area_registry.async_create(name="Regular room", floor_id=floor.floor_id)
+rows = [{
+    "id": f"ha_floor_{floor.floor_id}", "pageType": "floor", "label": floor.name,
+    "areas": [{"id": f"ha_area_{area.id}", "label": area.name}],
+}]
+edited = copy.deepcopy(rows)
+edited[0]["label"] = "Renamed floor"
+edited[0]["areas"][0].update(label="Renamed room", categoryEntities={"Lights": ["light.lobby"]})
+target = {"navigation": edited}
+registry_module.edit_shared_layout(None, {"navigation": rows}, target)
+assert floor_registry.entries[floor.floor_id].name == "Renamed floor"
+assert area_registry.entries[area.id].name == "Renamed room"
+assert target["navigation"][0]["areas"][0]["categoryEntities"]["Lights"] == ["light.lobby"]
+try:
+    registry_module.edit_shared_layout(None, target, {"navigation": []})
+except PermissionError:
+    pass
+else:
+    raise AssertionError("A regular user must not remove native rooms")
+assert area.id in area_registry.entries

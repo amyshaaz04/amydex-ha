@@ -1,3 +1,9 @@
+## 1.5.4
+
+- Lets regular Homzia Lite Classic users save and run their own device automations.
+- Checks device permissions when a rule is saved and again before it runs.
+- Shares widget names across phones and lets regular Classic users rename linked floors and areas.
+
 ## 1.5.3
 
 - Reports an AI policy check as pending until the site policy is available.
