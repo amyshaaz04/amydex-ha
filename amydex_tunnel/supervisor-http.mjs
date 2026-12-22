@@ -50,12 +50,22 @@ async function command(token, type, fields = {}) {
   }
 }
 
-export async function readHomeName(token) {
+async function readCoreConfig(token) {
   const result=await fetch('http://supervisor/core/api/config',{
     headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(10000),
   });
   if (!result.ok) throw unavailable('Home Assistant is still starting or its API is unavailable.');
-  const config=await result.json();
+  return result.json();
+}
+
+export async function storeCoreUrl(token, url) {
+  const config = await readCoreConfig(token);
+  if (config.config_source !== 'yaml' && config.external_url === url) return;
+  await command(token, 'config/core/update', { external_url: url });
+}
+
+export async function readHomeName(token) {
+  const config = await readCoreConfig(token);
   const name=typeof config.location_name==='string'?config.location_name.trim():'';
   if (!name) throw new Error('Set your home name in Home Assistant Settings → System → General.');
   return name;

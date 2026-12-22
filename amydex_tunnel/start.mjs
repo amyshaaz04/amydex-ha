@@ -9,7 +9,7 @@ import { configureConnector, readOptional, saveConnector, startConnector, valida
 import { requestHomeTunnel, savePrivate, supervisor, updateConfiguration, writeHomeConfiguration } from './home-assistant.mjs';
 import { amydexDiscovery, createAmyDexDiscovery } from './discovery.mjs';
 import { runManagedAgent } from './managed-agent.mjs';
-import { configureProxy, confirmProxy, inspectHome, proxyConfigured, readHomeName } from './supervisor-http.mjs';
+import { configureProxy, confirmProxy, inspectHome, proxyConfigured, readHomeName, storeCoreUrl } from './supervisor-http.mjs';
 import { requestClassicAi, startClassicAiBroker } from './classic-ai.mjs';
 import { installClassicIntegration } from './install-classic.mjs';
 import { startClassicBackupPanel } from './classic-backup.mjs';
@@ -70,14 +70,14 @@ export async function configureHomeTunnel({ options, identityFile, stateFile, ho
   if (identity && saved?.codeFingerprint === codeFingerprint) await startAgent(identity);
   const home = await inspect(homeConfig.token);
   const fingerprint = createHash('sha256').update((code || '') + '\n' + home.port).digest('hex');
+  const homeName = await readName(homeConfig.token);
   let url = saved?.url;
   let productId = saved?.productId;
-  if (!identity || !saved || fingerprint !== saved.fingerprint) {
+  if (!identity || !saved || fingerprint !== saved.fingerprint || homeName !== saved.homeName) {
     // Validate configuration before creating a public route.
     const source = await readFile(homeConfig.file, 'utf8');
-    updateConfiguration(source, 'https://preview.invalid', !home.modern);
+    updateConfiguration(source, 'https://preview.invalid', !home.modern, true);
     const server = await discover();
-    const homeName = await readName(homeConfig.token);
     const key = await controllerKey(stateFile+'.controller-key');
     let route = await requestHomeTunnel(server,code,false,home.port,homeName,key);
     if (!route.connector && identity?.tunnelId !== route.tunnelId) {
@@ -90,8 +90,8 @@ export async function configureHomeTunnel({ options, identityFile, stateFile, ho
     url = 'https://' + route.hostname;
     productId = route.productId;
   }
-  if (saved?.fingerprint !== fingerprint || saved?.codeFingerprint !== codeFingerprint || !identity) {
-    await savePrivate(stateFile, JSON.stringify({ fingerprint, codeFingerprint, url, productId }));
+  if (saved?.fingerprint !== fingerprint || saved?.codeFingerprint !== codeFingerprint || !identity || saved?.homeName !== homeName) {
+    await savePrivate(stateFile, JSON.stringify({ fingerprint, codeFingerprint, url, productId, homeName: saved?.homeName }));
   }
   await startAgent(await readOptional(identityFile));
   const pendingProxy = home.pending && !home.pending.error;
@@ -101,10 +101,11 @@ export async function configureHomeTunnel({ options, identityFile, stateFile, ho
   const proxyChange = home.modern && !proxyConfigured(home.config);
   if (proxyChange && !pendingProxy) await (homeConfig.callSupervisor ?? supervisor)('check', homeConfig.token);
   await writeHomeConfiguration({
-    ...homeConfig, url, yamlProxy: !home.modern, deferRestart: proxyChange || Boolean(pendingProxy),
+    ...homeConfig, url, storeCore: storeCoreUrl, yamlProxy: !home.modern, deferRestart: proxyChange || Boolean(pendingProxy),
     alreadyValidated: proxyChange && !pendingProxy,
   });
   const confirm = await applyProxy(home, homeConfig.token);
+  await savePrivate(stateFile, JSON.stringify({ fingerprint, codeFingerprint, url, productId, homeName }));
   console.log('AmyDex remote address: ' + url);
   return { pendingConfirmation: confirm ? url : undefined, productId };
 }
@@ -208,16 +209,28 @@ async function start() {
     const connector = validateConnector(bundle);
     const key = connector.tunnelId + connector.token;
     if (agentKey === key) return;
-    if (agent) await agent.stop();
+    await Promise.all([agent?.stop(), standby?.stop()]);
     agentKey = undefined;
+    standby = undefined;
+    const resolveOrigin = () => directory.resolve(connector.serverUrl);
     agent = await runManagedAgent({
       bundleFile: identityFile, stateDir: runtimeDir, frpc, handleSignals: false,
-      resolveOrigin: () => directory.resolve(connector.serverUrl),
+      resolveOrigin, onStandby: async enabled => {
+        if (!enabled) {
+          await standby?.stop();
+          standby = undefined;
+          return;
+        }
+        standby ??= await runManagedAgent({
+          bundleFile: identityFile, stateDir: join(runtimeDir, 'standby'), frpc,
+          handleSignals: false, resolveOrigin, standby: true,
+        });
+      },
     });
     agentKey = key;
   };
 
-  const { productId } = await retrySetup(async () => {
+  const reconcileHome = async () => {
     const home = await configureHomeTunnel({
       options, identityFile, stateFile, homeConfig, startAgent,
       discover: () => directory.resolve(fallbackServer),
@@ -228,7 +241,21 @@ async function start() {
       await rm(homeConfig.restartMarker, { force: true });
     }
     return home;
-  }, reportRetry);
+  };
+  const { productId } = await retrySetup(reconcileHome, reportRetry);
+  let renaming = false;
+  const renameTimer = setInterval(async () => {
+    if (renaming) return;
+    renaming = true;
+    try {
+      const saved = await readOptional(stateFile);
+      if (saved?.homeName !== await readHomeName(homeConfig.token)) await reconcileHome();
+    } catch (error) {
+      console.warn('AmyDex home name synchronization: ' + error.message);
+    } finally { renaming = false; }
+  }, 60_000);
+  renameTimer.unref();
+  panel.once('close', () => clearInterval(renameTimer));
 
   const readyMessage = 'AmyDex remote access is configured.';
   setup = { state: 'ready', message: readyMessage };

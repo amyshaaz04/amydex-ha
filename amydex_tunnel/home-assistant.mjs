@@ -26,16 +26,31 @@ function section(document, key) {
   return result;
 }
 
-export function updateConfiguration(source, url, yamlProxy=true) {
+export function updateConfiguration(source, url, yamlProxy=true, storage=false) {
   const document = parseDocument(source);
   if (document.errors.length || (document.contents && (!isMap(document.contents) || document.contents.tag || document.has('<<')))) {
     throw new Error('AmyDex could not safely update configuration.yaml.');
   }
   if (!document.contents) document.contents = document.createNode({});
-  const home = section(document, 'homeassistant');
-  const external = home.get('external_url', true);
+  const home = document.has('homeassistant') || !storage ? section(document, 'homeassistant') : null;
+  const external = home?.get('external_url', true);
+  if (storage && home) {
+    // Core's supported config update API stores all active home settings.
+    // Remove only the corresponding YAML overrides after that save succeeds.
+    const fields = ['name', 'latitude', 'longitude', 'elevation', 'unit_system',
+      'time_zone', 'country', 'currency', 'language', 'radius', 'internal_url', 'external_url'];
+    for (const field of fields) {
+      const node = home.get(field, true);
+      if (node && (!isScalar(node) || node.tag || node.anchor)) {
+        throw new Error('AmyDex cannot migrate an indirect Home Information setting automatically.');
+      }
+      home.delete(field);
+    }
+    if (!home.items.length) document.delete('homeassistant');
+  }
   if (external && (isAlias(external) || !isScalar(external) || external.tag)) throw new Error('AmyDex could not safely update the external URL.');
   if (!yamlProxy) {
+    if (storage) return document.toString({lineWidth:0});
     if (external?.value===url) return source;
     home.set('external_url',url);
     return document.toString({lineWidth:0});
@@ -50,13 +65,13 @@ export function updateConfiguration(source, url, yamlProxy=true) {
     throw new Error('AmyDex could not safely update included or indirect HTTP and URL settings.');
   }
   const trusted = proxy?.items.some(item=>isScalar(item)&&isLoopbackProxy(item.value));
-  if (trusted && forwarded?.value===true && external?.value===url) return source;
+  if (!storage && trusted && forwarded?.value===true && external?.value===url) return source;
   if (!trusted) {
     if (proxy) proxy.add(loopbackProxy);
     else http.set('trusted_proxies', document.createNode([loopbackProxy]));
   }
   http.set('use_x_forwarded_for', true);
-  home.set('external_url', url);
+  if (!storage) home.set('external_url', url);
   return document.toString({ lineWidth: 0 });
 }
 
@@ -89,12 +104,13 @@ export async function supervisor(action, token, fetcher = fetch) {
 
 export async function writeHomeConfiguration({
   file, metadataFile, restartMarker, url, token, yamlProxy = true, deferRestart = false,
-  alreadyValidated = false, callSupervisor = supervisor,
+  alreadyValidated = false, callSupervisor = supervisor, storeCore,
 }) {
   const info = await lstat(file);
   if (!info.isFile()) throw new Error('AmyDex needs configuration.yaml to be a regular file.');
   const original = await readFile(file, 'utf8');
-  const updated = updateConfiguration(original, url,yamlProxy);
+  const updated = updateConfiguration(original, url,yamlProxy,Boolean(storeCore));
+  if (storeCore) await storeCore(token, url);
   if (updated !== original) {
     if (!alreadyValidated) await callSupervisor('check', token);
     const mode = info.mode & 0o777;

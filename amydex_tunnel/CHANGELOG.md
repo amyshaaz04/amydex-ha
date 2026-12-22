@@ -1,3 +1,8 @@
+## 1.5.8
+
+- Moves Home Information into Home Assistant’s editable settings and monitors home name changes.
+- Keeps the enrolled controller identity when updating its AmyDex address.
+
 ## 1.5.7
 
 - Allows regular Classic users to edit and delete existing native Classic automations when they have permission for the rule and its devices.

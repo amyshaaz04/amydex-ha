@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { startClassicBackupPanel } from '../amydex_tunnel/classic-backup.mjs';
-import { supervisor, writeHomeConfiguration } from '../amydex_tunnel/home-assistant.mjs';
+import { supervisor, writeHomeConfiguration, updateConfiguration } from '../amydex_tunnel/home-assistant.mjs';
 import { configureHomeTunnel, retrySetup } from '../amydex_tunnel/start.mjs';
 import { configureProxy, confirmProxy, inspectHome } from '../amydex_tunnel/supervisor-http.mjs';
 
@@ -176,4 +176,12 @@ test('Core HTTP configuration distinguishes an older API from an outage and uses
   login = { providers: [{ type: 'homeassistant' }], preselect_remember_me: true };
   assert.equal(await confirmProxy('https://fixture.example.com', 'token'), true);
   assert.equal(promotions.length, 2);
+});
+
+test('storage-backed configuration releases the UI while retaining unrelated YAML', () => {
+  const original = 'homeassistant:\n  name: GK Office\n  external_url: https://old.example.test\n  latitude: 28.1\n  packages: !include_dir_named packages\nhttp:\n  trusted_proxies:\n    - 172.30.33.0/24\n';
+  const updated = updateConfiguration(original, 'https://new.example.test', true, true);
+  assert.doesNotMatch(updated, /external_url|latitude|name: GK Office/);
+  assert.match(updated, /packages: !include_dir_named packages/);
+  assert.match(updated, /127\.0\.0\.1\/32/);
 });
