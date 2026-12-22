@@ -64,7 +64,7 @@ def dependency(package, **values):
 for package in ("homeassistant", "homeassistant.auth", "homeassistant.auth.permissions", "homeassistant.components"):
     dependency(package)
 dependency("aiohttp", web=SimpleNamespace(
-    HTTPBadRequest=HttpError, HTTPUnauthorized=HttpError, HTTPNotFound=NotFound,
+    HTTPBadRequest=HttpError, HTTPUnauthorized=HttpError, HTTPNotFound=NotFound, HTTPForbidden=HttpError,
 ))
 dependency("voluptuous", Invalid=type("Invalid", (Exception,), {}))
 dependency("homeassistant.auth.permissions.const", POLICY_CONTROL="control", POLICY_READ="read")
@@ -161,6 +161,48 @@ class ClassicRulesTest(unittest.IsolatedAsyncioTestCase):
                 response = await self.view.post(Request(self.owner, {**CONFIG, "actions": [action]}), RULE)
                 self.assertEqual(response[0], 400)
                 self.assertEqual(self.hass.callbacks, [])
+
+    async def test_native_rules_are_edited_in_place_and_unrelated_rules_are_preserved(self):
+        other_rule = {"id": "installer_rule", "alias": "Installer automation"}
+        rows = [{"id": RULE, **copy.deepcopy(CONFIG)}, other_rule]
+        self.allowed.add(("automation.native", "control"))
+        registry = SimpleNamespace(
+            async_get_entity_id=lambda *_: "automation.native", async_remove=lambda *_: None,
+        )
+        dependency("homeassistant.helpers.entity_registry", async_get=lambda _: registry)
+        sys.modules["homeassistant.helpers"].entity_registry = sys.modules["homeassistant.helpers.entity_registry"]
+        dependency("homeassistant.util")
+        dependency("homeassistant.util.yaml", load_yaml=lambda _: copy.deepcopy(rows), dump=copy.deepcopy)
+        def write(_path, value):
+            rows[:] = copy.deepcopy(value)
+        dependency("homeassistant.util.file", write_utf8_file_atomic=write)
+        dependency("homeassistant.components.automation")
+        async def validate(_hass, identifier, value):
+            self.assertEqual(identifier, value["id"])
+        dependency("homeassistant.components.automation.config", async_validate_config_item=validate)
+        self.hass.config = SimpleNamespace(path=lambda _: "automations.yaml")
+        async def executor(func, *args):
+            return func(*args)
+        self.hass.async_add_executor_job = executor
+        reloads = []
+        async def reload(domain, service, data, *, blocking):
+            reloads.append((domain, service))
+        self.hass.services = SimpleNamespace(async_call=reload)
+        view = module.ClassicNativeRulesView(self.hass)
+        self.assertEqual((await view.get(Request(self.owner), RULE))[1], CONFIG)
+        with self.assertRaises(NotFound):
+            await view.get(Request(self.owner), "installer_rule")
+        self.assertEqual((await view.post(Request(self.owner, {**CONFIG, "alias": "Renamed"}), RULE))[0], 200)
+        self.assertEqual(rows[0]["alias"], "Renamed")
+        self.assertEqual(rows[1], other_rule)
+        self.allowed.remove(("light.front", "control"))
+        self.assertEqual((await view.delete(Request(self.owner), RULE))[0], 400)
+        self.allowed.add(("light.front", "control"))
+        self.assertEqual((await view.post(Request(self.owner, {**CONFIG, "actions": [{"action": "homeassistant.restart"}]}), RULE))[0], 400)
+        self.assertEqual(rows[0]["alias"], "Renamed")
+        self.assertEqual((await view.delete(Request(self.owner), RULE))[0], 200)
+        self.assertEqual(rows, [other_rule])
+        self.assertEqual(len(reloads), 2)
 
     async def test_notifications_remain_bound_to_the_rule_owner(self):
         actions = [{"action": "homzia_classic_ai.notify", "data": {"title": "Classic", "message": "Lights on"}}]

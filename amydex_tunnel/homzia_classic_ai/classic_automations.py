@@ -466,3 +466,125 @@ class ClassicRulesView(HomeAssistantView):
 
     async def delete(self, request, identifier=None):
         return await self.change(request, identifier, "delete")
+
+
+class ClassicNativeRulesView(HomeAssistantView):
+    """Manage only existing Classic-created native automations."""
+
+    url = "/api/homzia/classic/native-automations/{identifier}"
+    name = "homzia:classic_native_automations"
+    requires_auth = True
+
+    def __init__(self, hass):
+        self.hass = hass
+        self.lock = asyncio.Lock()
+
+    def _user(self, request, identifier):
+        from homeassistant.helpers import entity_registry
+
+        user = request[KEY_HASS_USER]
+        if not user.is_active:
+            raise web.HTTPUnauthorized()
+        if not _RULE.fullmatch(identifier):
+            raise web.HTTPNotFound()
+        registry = entity_registry.async_get(self.hass)
+        entity = registry.async_get_entity_id("automation", "automation", identifier)
+        if not entity or not user.permissions.check_entity(entity, POLICY_CONTROL):
+            raise web.HTTPForbidden()
+        return user
+
+    def _config(self, user, row):
+        config = {key: value for key, value in row.items() if key not in ("id", "initial_state")}
+        check_rule(user, config)
+        return config
+
+    async def _read(self, identifier):
+        from homeassistant.util.yaml import load_yaml
+
+        path = self.hass.config.path("automations.yaml")
+        rows = await self.hass.async_add_executor_job(load_yaml, path)
+        if not isinstance(rows, list):
+            raise ValueError("Could not read the controller automation file.")
+        matches = [(index, row) for index, row in enumerate(rows) if isinstance(row, dict) and row.get("id") == identifier]
+        if len(matches) != 1:
+            raise web.HTTPNotFound()
+        index, row = matches[0]
+        return path, rows, index, row
+
+    async def get(self, request, identifier):
+        user = self._user(request, identifier)
+        async with self.lock:
+            try:
+                _, _, _, row = await self._read(identifier)
+                return self.json(self._config(user, row))
+            except ValueError as error:
+                return self.json({"message": str(error)}, status_code=400)
+
+    async def change(self, request, identifier, delete=False):
+        from homeassistant.components.automation.config import async_validate_config_item
+        from homeassistant.helpers import entity_registry
+        from homeassistant.util.file import write_utf8_file_atomic
+        from homeassistant.util.yaml import dump, load_yaml
+
+        user = self._user(request, identifier)
+        body = None
+        if not delete:
+            if request.content_length is not None and request.content_length > 65536:
+                raise web.HTTPBadRequest()
+            try:
+                if len(await request.read()) > 65536:
+                    raise web.HTTPBadRequest()
+                body = await request.json()
+            except (ValueError, RecursionError):
+                raise web.HTTPBadRequest() from None
+
+        async with self.lock:
+            try:
+                path, rows, index, row = await self._read(identifier)
+                self._config(user, row)
+                updated = list(rows)
+                if delete:
+                    updated.pop(index)
+                else:
+                    _, _, actions = check_rule(user, body)
+                    # Native rules do not have the account-bound notification context.
+                    if owner_notifications(actions) != actions:
+                        raise ValueError("Use a new personal automation for account notifications.")
+                    replacement = {"id": identifier, **body}
+                    if "initial_state" in row:
+                        replacement["initial_state"] = row["initial_state"]
+                    await async_validate_config_item(self.hass, identifier, replacement)
+                    updated[index] = replacement
+
+                def write_if_current(expected, new):
+                    if load_yaml(path) != expected:
+                        raise ValueError("The controller automations changed. Refresh and try again.")
+                    write_utf8_file_atomic(path, dump(new))
+
+                await self.hass.async_add_executor_job(write_if_current, rows, updated)
+                try:
+                    # The integration performs this scoped, validated configuration operation.
+                    # The native reload service itself is restricted to controller administrators.
+                    await self.hass.services.async_call(
+                        "automation", "reload", {}, blocking=True,
+                    )
+                except Exception:
+                    await self.hass.async_add_executor_job(write_if_current, updated, rows)
+                    await self.hass.services.async_call("automation", "reload", {}, blocking=True)
+                    raise
+                if delete:
+                    registry = entity_registry.async_get(self.hass)
+                    entity = registry.async_get_entity_id("automation", "automation", identifier)
+                    if entity:
+                        registry.async_remove(entity)
+            except (*_VALIDATION_ERRORS, HomeAssistantError):
+                return self.json({"message": "The controller could not validate or reload these rule settings."}, status_code=400)
+            except ValueError as error:
+                return self.json({"message": str(error)}, status_code=400)
+        return self.json({"result": "ok"})
+
+    async def post(self, request, identifier):
+        return await self.change(request, identifier)
+
+    async def delete(self, request, identifier):
+        return await self.change(request, identifier, delete=True)
