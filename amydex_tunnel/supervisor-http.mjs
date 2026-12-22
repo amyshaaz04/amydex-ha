@@ -50,12 +50,20 @@ async function command(token, type, fields = {}) {
   }
 }
 
-async function readCoreConfig(token) {
+export async function readCoreConfig(token) {
   const result=await fetch('http://supervisor/core/api/config',{
     headers:{Authorization:'Bearer '+token},redirect:'error',signal:AbortSignal.timeout(10000),
   });
   if (!result.ok) throw unavailable('Home Assistant is still starting or its API is unavailable.');
   return result.json();
+}
+
+export async function updateCoreSettings(token, settings) {
+  return command(token, "config/core/update", settings);
+}
+
+export async function requestCoreService(token, domain, service, service_data) {
+  return command(token, "call_service", {domain, service, service_data});
 }
 
 export async function storeCoreUrl(token, url) {

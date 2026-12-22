@@ -14,6 +14,7 @@ import { requestClassicAi, startClassicAiBroker } from './classic-ai.mjs';
 import { installClassicIntegration } from './install-classic.mjs';
 import { startClassicBackupPanel } from './classic-backup.mjs';
 import { startAmyDexUpdates } from './app-updates.mjs';
+import { startControllerManagement } from './controller-management.mjs';
 
 async function readIngressPort(token) {
   const response = await fetch('http://supervisor/addons/self/info', {
@@ -285,6 +286,8 @@ async function start() {
     if (changed) console.warn(setup.message);
   });
   updatesReady = true;
+  const stopManagement = startControllerManagement({token: homeConfig.token, enrollment: enrollmentAt, panel});
+  panel.once('close', stopManagement);
 
   if (features.installAi || features.pushNotifications) {
     await retrySetup(async () => {

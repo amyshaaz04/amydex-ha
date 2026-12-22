@@ -1,3 +1,8 @@
+## 1.5.9
+
+- Reports Classic controller information securely to AmyDex Controller Management.
+- Applies explicitly authorized settings, diagnostics, backups and maintenance operations through the existing enrollment.
+
 ## 1.5.8
 
 - Moves Home Information into Home Assistant’s editable settings and monitors home name changes.

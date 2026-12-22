@@ -426,6 +426,12 @@ ${migration && getEnrollment ? `<section class="card" aria-labelledby="migration
     clearInterval(repeat);
   });
   let enrollmentTimer;
+  server.runManagedBackup = async () => {
+    if (pending || !getEnrollment) throw new Error('Backup is busy or enrollment is not ready.');
+    run();
+    await pending;
+    if (state.error) throw new Error(state.error);
+  };
   server.hasActiveWork = async () => Boolean(pending || await migration?.hasActiveWork());
   server.setEnrollment = enrollment => {
     getEnrollment = enrollment;
