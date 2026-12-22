@@ -209,23 +209,11 @@ async function start() {
     const connector = validateConnector(bundle);
     const key = connector.tunnelId + connector.token;
     if (agentKey === key) return;
-    await Promise.all([agent?.stop(), standby?.stop()]);
+    if (agent) await agent.stop();
     agentKey = undefined;
-    standby = undefined;
-    const resolveOrigin = () => directory.resolve(connector.serverUrl);
     agent = await runManagedAgent({
       bundleFile: identityFile, stateDir: runtimeDir, frpc, handleSignals: false,
-      resolveOrigin, onStandby: async enabled => {
-        if (!enabled) {
-          await standby?.stop();
-          standby = undefined;
-          return;
-        }
-        standby ??= await runManagedAgent({
-          bundleFile: identityFile, stateDir: join(runtimeDir, 'standby'), frpc,
-          handleSignals: false, resolveOrigin, standby: true,
-        });
-      },
+      resolveOrigin: () => directory.resolve(connector.serverUrl),
     });
     agentKey = key;
   };
