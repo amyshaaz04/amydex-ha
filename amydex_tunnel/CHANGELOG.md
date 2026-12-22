@@ -1,3 +1,8 @@
+## 1.5.7
+
+- Allows regular Classic users to edit and delete existing native Classic automations when they have permission for the rule and its devices.
+- Preserves other controller automations and validates changes before applying them.
+
 ## 1.5.6
 
 - Follow-up release for verifying automatic updates from AmyDex 1.5.5.
